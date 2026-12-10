@@ -127,6 +127,34 @@ class SetCompletion(Base):
     min_frequency = Column(Integer, nullable=False)
     completed_at = Column(DateTime, nullable=False)
 
+# User-made flashcard sets. Their set_key is "custom:<id>"; "type:custom" is the merged deck of all of them.
+MAX_CUSTOM_SETS = 50
+MAX_SET_CARDS = 200
+MAX_SET_NAME = 60
+
+def is_custom_key(key):
+    return key.startswith("custom:") or key == "type:custom"
+
+class CustomSet(Base):
+    __tablename__ = "custom_sets"
+    __table_args__ = {"sqlite_autoincrement": True}  # a deleted set's id is never reused
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    name = Column(String(MAX_SET_NAME), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+class CustomSetCard(Base):
+    __tablename__ = "custom_set_cards"
+    __table_args__ = (
+        UniqueConstraint("set_id", "word_key"),
+        Index("ix_custom_set_cards_set_position", "set_id", "position"),
+    )
+    id = Column(Integer, primary_key=True)
+    set_id = Column(Integer, nullable=False)
+    word_key = Column(String(401), nullable=False)          # hawaiian|english
+    position = Column(Integer, nullable=False)
+
 # Analytics: one row each time a set is opened / first answered / completed.
 # No foreign key to users on purpose: rows outlive the account (anonymized on deletion).
 class SetEvent(Base):

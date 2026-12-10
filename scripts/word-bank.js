@@ -4,6 +4,7 @@ import { POS_LABELS, setUrlParam } from "/scripts/vocab-shared.js";
 import { initVocabSearch } from "/scripts/vocab-search.js";
 import { t, getLang, onLangChange } from "/scripts/i18n.js";
 import { initFrequencyView } from "/scripts/vocab-frequency.js";
+import { initAddToSet } from "/scripts/add-to-set.js";
 
 const MODES = [`type`, `frequency`];
 // Short phrases live on their own Phrases page, not in the Word Bank
@@ -62,7 +63,8 @@ tabs.forEach((tab, i) => {
 
 renderTypeCards();
 onLangChange(renderTypeCards);
-initFrequencyView(frequencyPanel, { excludePos: EXCLUDED_POS });
+initAddToSet();
+initFrequencyView(frequencyPanel, { excludePos: EXCLUDED_POS, addToSet: true });
 selectMode(new URLSearchParams(window.location.search).get(`mode`), false);
 
 initVocabSearch({
@@ -71,4 +73,5 @@ initVocabSearch({
     results: document.getElementById(`search-results`),
     onToggle: active => { panels.hidden = active; },
     excludePos: EXCLUDED_POS,
+    addToSet: true,
 });

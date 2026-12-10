@@ -425,6 +425,7 @@ cardButton.addEventListener(`click`, () => {
 });
 
 cardButton.addEventListener(`keydown`, (event) => {
+    if(event.target.closest(`a`)) return;   // the empty-set link on the card handles its own keys
     if(event.key === ` ` || event.key === `Enter`) {
         event.preventDefault();
         event.stopPropagation();
@@ -788,7 +789,7 @@ saveContinueSetButton.addEventListener(`click`, addContinue);
 
 async function addContinue() {
     if (deckSpaced) return;   // a spaced deck is only the due words, not a place in the set
-    if (currSetKey === null) return;
+    if (currSetKey === null || currWordList.length === 0) return;   // an empty set has no place to save
     if (!isLoggedIn()) { showLoginPrompt(); return; }
 
     const names = currSetDisplayNames();
@@ -850,7 +851,7 @@ async function toggleFavorite() {
                                                     set_key: currSetKey,
                                                     set_name_haw: names.haw,
                                                     set_name_eng: names.eng,
-                                                    set_size: currWordList.length
+                                                    set_size: Math.max(1, currWordList.length)   // an emptied custom set can still be unfavorited
                                                 })
                                             }
                                         );
@@ -870,7 +871,8 @@ async function toggleFavorite() {
 // Empty deck: tell the user where to go instead of showing a blank card
 function showEmptyHint() {
     cardFront.classList.add(`card-hint`);
-    cardFront.textContent = t(currSetKey === null ? `practice.pickSet` : `practice.noWords`);
+    if(currSetKey?.startsWith(`custom:`) || currSetKey === `type:custom`) cardFront.innerHTML = `<span>${t(`practice.customEmpty-html`)}</span>`;
+    else cardFront.textContent = t(currSetKey === null ? `practice.pickSet` : `practice.noWords`);
 }
 
 // Text that stays on screen is repainted when the site language changes (the card face itself is data and is not touched)

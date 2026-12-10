@@ -1,0 +1,53 @@
+/* Word Bank "Add to set": the button at the end of each word row and its dialog (scripts/add-to-set.js) */
+
+.word-results .word-row.has-add {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto auto;
+}
+
+.freq-row.has-add {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) 104px minmax(0, 1fr) auto;
+}
+
+.add-to-set { justify-self: end; white-space: nowrap; }
+.add-to-set-plus { font-size: 1.2rem; line-height: 1; }
+
+/* Narrow screens: a 44px "+" (still named by its aria-label) in its own column beside the row */
+@media (max-width: 700px) {
+    .word-results .word-row.has-add { grid-template-columns: minmax(0, 1fr) auto 44px; }
+    .word-results .has-add .word-haw { grid-column: 1; grid-row: 1; }
+    .word-results .has-add .word-freq { grid-column: 2; grid-row: 1; }
+    .word-results .has-add .word-eng,
+    .word-results .has-add .word-set { grid-column: 1 / span 2; }
+    .word-results .has-add .add-to-set { grid-column: 3; grid-row: 1 / span 3; }
+    .add-to-set { width: 44px; padding: 0; align-self: center; }
+    .add-to-set-text { display: none; }
+    .freq-row.has-add { grid-template-columns: minmax(0, 1fr) auto 44px; }
+    .freq-row.has-add .add-to-set { grid-column: 3; grid-row: 1 / span 2; }
+    .freq-row.has-add .word-eng { grid-column: 1; grid-row: 2; }
+    .freq-row.has-add .pos-tag { grid-column: 2; grid-row: 1; justify-self: end; }
+    .freq-row.has-add .set-link { grid-column: 2; grid-row: 2; justify-self: end; }
+}
+
+.add-to-set-dialog {
+    width: min(34rem, 100% - 1.5rem);
+    max-height: 85vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-5);
+    border: 0;
+    border-radius: var(--r-lg);
+    background: var(--sand-soft);
+    color: var(--koa);
+    box-shadow: var(--shadow-lift);
+    overflow-wrap: anywhere;
+}
+.add-to-set-dialog::backdrop { background: rgba(8, 52, 62, .55); }
+.add-to-set-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
+.add-to-set-head h2 { margin: 0; font-size: var(--fs-h3); min-width: 0; }
+.add-to-set-head .btn { flex: none; }
+.add-to-set-list { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
+.add-to-set-list .check { cursor: pointer; }
+.add-to-set-name { min-width: 0; }
+.add-to-set-new { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.add-to-set-new .input { flex: 1 1 12rem; width: auto; }
+.add-to-set-error { margin: var(--space-3) 0 0; }

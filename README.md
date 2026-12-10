@@ -164,10 +164,11 @@ Each set also includes metadata:
 ## Progress Tracking
 - **Save Progress**: save your place in any flashcard set and pick up on the same card later. Saving on the last card marks the set complete and removes it from your in-progress list
 - **Favorites**: favorite any set from the flashcard page, stored per user on the backend
+- **My sets** (signed in, `pages/my-sets.html`, under More in the header): private flashcard sets made from word bank words (up to 50 sets of 200 cards, names up to 60 characters). Create, rename, delete, search (short phrases included; macrons and ʻokina optional), add, remove and reorder; the Word Bank also has "Add to set" on each word. Sets show under "My sets" in the flashcards and writing practice pickers (`?set=custom:<id>`, or `?set=type:custom` for all of them as one deck) with favorites, saved progress and, for a single set, spaced repetition. Cards and words count toward totals and the daily streak, but custom sets never count toward set completions or either set-streak ladder. Changing a set's cards clears its saved place; deleting it removes its favorite, saved place and max streak, while spaced-repetition schedules stay (they are per word). `backend/prune_stale_sets.py` keeps the saved rows of existing custom sets, and with `--words` drops cards whose word left the bank
 
 ### Profile
 - **Continue Learning**: every saved in-progress set, sorted by most recently studied, with a progress bar and a resume button that opens the set on the saved card (includes saved frequency filter if one was active)
-- **Favorited Sets Display**: all favorited sets (normal sets and frequency sets) with their word counts, each linking straight to that set's flashcards or writing practice, with an unfavorite button on each
+- **Favorited Sets Display**: all favorited sets (normal sets and frequency sets) with their word counts, each linking straight to that set's flashcards (custom sets also link to writing practice), with an unfavorite button on each
 - **Empty states**: a new account sees a friendly message with a link in each section (Continue Learning, Favorites) instead of a blank area
 - **Account Settings**: change username, email, or password (the current password is required to set a new one), or delete your account along with all of its saved data. Errors are specific ("Username or email is already taken", "Password too long"), the displayed details refresh after a save, and delete asks for the password with a Cancel button and an inline message. If the server is down, the page says so instead of showing a broken form
 ### Accounts
@@ -244,6 +245,11 @@ All routes require a bearer token except `/register`, `/login`, and the two anal
 | POST | `/logout` | Signs out every device (bumps the user's `token_version`); the site calls it in the background when you log out |
 | POST | `/edit-password` | Change password (verifies the current one). Signs out every other device (bumps the user's `token_version`) and returns a fresh `access_token` for this one |
 | POST | `/delete-account` | Delete the account and all of its data (verifies the password) |
+| GET | `/custom-sets` | The user's own sets `{sets: [{id, name, word_keys}]}` (`word_keys` are ordered `hawaiian\|english`) |
+| POST | `/custom-sets` | Create a set `{name, word_keys?}`; 409 at 50 sets, 422 for a bad name or over 200 cards |
+| PATCH | `/custom-sets/{id}` | Rename `{name}`; a set that is not yours is a 404 (also on PUT and DELETE) |
+| PUT | `/custom-sets/{id}/cards` | Replace the card list `{word_keys}` (add, remove, reorder); a change clears the set's saved place |
+| DELETE | `/custom-sets/{id}` | Delete the set with its cards, favorite, saved place and per-set progress. New tables, no DB reset needed |
 | GET | `/favorites` | List favorited sets (includes `set_key` for each) |
 | POST | `/favorites` | Favorite or unfavorite a set (uses `set_key` for stable identity) |
 | GET | `/continue-sets` | In-progress sets, most recent first (includes `set_key` and `min_frequency`) |

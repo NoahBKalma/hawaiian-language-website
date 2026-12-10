@@ -177,13 +177,15 @@ function renderContinueSets() {
             <div class="continue-info">
                 <h3>${escapeHtml(setName)}</h3>
                 <p>${t(`profile.sets.cardsComplete`, { n: currIndex, total: setSize })}</p>
-                <div class="progress-bar-container"><div class="progress-bar" style="width: ${currIndex/setSize * 100}%"></div></div>
+                <div class="progress-bar-container"><div class="progress-bar" style="width: ${setSize ? currIndex/setSize * 100 : 0}%"></div></div>
             </div>
             <a class="continue-button" href="/pages/flashcards.html?set=${encodeURIComponent(setKey)}&minFreq=${minFrequency}&currIndex=${currIndex}">${t(`profile.sets.resume`)}</a>
         </div>`).join(``);
     }
     if (setsError) renderSetsError();
 }
+
+const isCustomKey = key => key.startsWith(`custom:`) || key === `type:custom`;
 
 function renderFavoriteSets() {
     if (favoriteSets.length === 0) {
@@ -193,7 +195,8 @@ function renderFavoriteSets() {
     favoriteSetList.innerHTML = favoriteSets.map(({ setKey, setName, setSize }, index) => `
         <div class="favorite-set">
             <a class="set-name" href="/pages/flashcards.html?set=${encodeURIComponent(setKey)}">${escapeHtml(setName)}</a>
-            <span class="word-count">${setSize}</span>
+            <span class="word-count">${setSize}</span>${isCustomKey(setKey) ? `
+            <a class="favorite-writing" href="/pages/writing-practice.html?set=${encodeURIComponent(setKey)}" aria-label="${escapeHtml(`${t(`profile.favorites.writing`)}: ${setName}`)}">${t(`profile.favorites.writing`)}</a>` : ``}
             <button type="button" class="favorite-remove" data-index="${index}" aria-label="${escapeHtml(t(`profile.favorites.remove.aria`, { name: setName }))}" title="${escapeHtml(t(`profile.favorites.remove`))}"><img src="/assets/icons/favorited-icon.svg" alt=""></button>
         </div>`).join(``);
 }
@@ -211,7 +214,7 @@ favoriteSetList.addEventListener(`click`, async (event) => {
         const response = await authFetch(`${API_BASE_URL}/favorites`, {
             method: `POST`,
             headers: { 'Content-Type': `application/json` },
-            body: JSON.stringify({ set_key: set.setKey, set_name_haw: set.setName, set_name_eng: set.setName, set_size: set.setSize })
+            body: JSON.stringify({ set_key: set.setKey, set_name_haw: set.setName, set_name_eng: set.setName, set_size: Math.max(1, set.setSize) })   // an emptied custom set has size 0
         });
         if (response.status === 401) return;
         const data = response.ok ? await response.json() : null;

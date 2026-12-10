@@ -1,7 +1,10 @@
 import re
+import unicodedata
 from datetime import date
 from pydantic import BaseModel, StringConstraints, EmailStr, Field, ConfigDict, AfterValidator, model_validator, field_validator
 from typing import Annotated, Literal, Optional, Union
+
+from models import MAX_SET_CARDS, MAX_SET_NAME
 
 # bcrypt only accepts 72 bytes (not characters) and raises past that, so reject longer new passwords up front
 def _max_72_bytes(value: str) -> str:
@@ -40,6 +43,29 @@ class PasswordEdit(BaseModel):
 SetKey = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 SetName = Annotated[str, StringConstraints(max_length=200)]
 SetSize = Annotated[int, Field(ge=1, le=5000)]
+
+# Custom sets
+def _clean_set_name(value: str) -> str:
+    value = unicodedata.normalize("NFC", value).strip()
+    if not 1 <= len(value) <= MAX_SET_NAME:
+        raise ValueError(f"Name must be 1 to {MAX_SET_NAME} characters")
+    if any(unicodedata.category(c) in ("Cc", "Cs") for c in value):
+        raise ValueError("Name cannot contain control characters")
+    return value
+
+CustomSetName = Annotated[str, AfterValidator(_clean_set_name)]
+WordKey = Annotated[str, StringConstraints(min_length=3, max_length=401, pattern=r'^[^\x00-\x1f\x7f]*\|[^\x00-\x1f\x7f]*$')]
+CardKeys = Annotated[list[WordKey], Field(max_length=MAX_SET_CARDS)]
+
+class CustomSetCreate(BaseModel):
+    name: CustomSetName
+    word_keys: CardKeys = []
+
+class CustomSetRename(BaseModel):
+    name: CustomSetName
+
+class CustomSetCards(BaseModel):
+    word_keys: CardKeys
 
 class ToggleFavoriteSet(BaseModel):
     set_key: SetKey

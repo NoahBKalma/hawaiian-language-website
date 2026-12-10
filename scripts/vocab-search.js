@@ -6,6 +6,7 @@ import { normalize, FREQ_LEVELS } from "/scripts/word-utils.js";
 import { POS_LABELS, escapeHtml, typeHref, flashcardsHref, writingHref, quizHref, QUIZ_MIN_WORDS, setUrlParam, setDisplayName } from "/scripts/vocab-shared.js";
 import { t, getLang, hasKey, onLangChange } from "/scripts/i18n.js";
 import { buildWordIndex, rankWords, rankSets } from "/scripts/vocab-rank.js";
+import { addToSetButton } from "/scripts/add-to-set.js";
 
 // Lists under "Other results" show this many items; the rest sit behind a "Show more" toggle
 const PREVIEW_COUNT = 5;
@@ -71,14 +72,17 @@ function renderSetRow(set, index) {
 const freqTag = w => FREQ_LEVELS[w.frequency] ? `
                     <span class="word-freq" title="${escapeHtml(t(`wordBank.freq.chipTitle`, { n: w.frequency, name: FREQ_LEVELS[w.frequency][getLang()] }))}">${escapeHtml(t(`vocab.res.freq`, { n: w.frequency }))}</span>` : ``;
 
+// Extra control at the end of a word row; only set where the page asks for "Add to set" (the Word Bank)
+let rowButton = null;
+
 function renderWordRows(words, offset) {
     return words.map((w, i) => {
         const set = setsById.get(w.setId);
         return `
-                <li class="word-row reveal" style="--i:${Math.min(offset + i, 10)}">
+                <li class="word-row reveal${rowButton ? ` has-add` : ``}" style="--i:${Math.min(offset + i, 10)}">
                     <span class="word-haw" lang="haw">${escapeHtml(w.hawaiian)}</span>
                     <span class="word-eng">${escapeHtml(w.english)}</span>
-                    <span class="word-set"><a href="${typeHref(set.part_of_speech, w.setId)}">${escapeHtml(setDisplayName(set, getLang()))}</a> <span class="pos-tag">${escapeHtml(posTag(set.part_of_speech))}</span></span>${freqTag(w)}
+                    <span class="word-set"><a href="${typeHref(set.part_of_speech, w.setId)}">${escapeHtml(setDisplayName(set, getLang()))}</a> <span class="pos-tag">${escapeHtml(posTag(set.part_of_speech))}</span></span>${freqTag(w)}${rowButton ? rowButton(w) : ``}
                 </li>`;
     }).join(``);
 }
@@ -143,7 +147,8 @@ function renderSearchResults(query, excludePos) {
 
 // Wires a search form: `?word=` in the URL is loaded on start and kept in sync.
 // `onToggle(active)` lets the page hide its normal content while results are showing.
-export function initVocabSearch({ form, input, results, onToggle = () => {}, excludePos = [] }) {
+export function initVocabSearch({ form, input, results, onToggle = () => {}, excludePos = [], addToSet = false }) {
+    rowButton = addToSet ? addToSetButton : null;
     const excluded = new Set(excludePos);
     let shownQuery = null;
 

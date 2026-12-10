@@ -4,6 +4,7 @@ import { allWordEntries } from "/scripts/compile-words.js";
 import { FREQ_LEVELS } from "/scripts/word-utils.js";
 import { escapeHtml, typeHref, setUrlParam } from "/scripts/vocab-shared.js";
 import { t, getLang, hasKey, applyI18n, onLangChange } from "/scripts/i18n.js";
+import { addToSetButton } from "/scripts/add-to-set.js";
 
 const LEVELS = [5, 4, 3, 2, 1];
 const DEFAULT_LEVELS = [5];
@@ -34,7 +35,7 @@ function levelHeading(level) {
     return t(`wordBank.freq.heading`, { n: level, name: levelName(level), count: wordsByLevel.get(level).length });
 }
 
-function renderLevel(level) {
+function renderLevel(level, addToSet) {
     let html = `
         <details class="freq-level collapsible" data-level="${level}" open>
             <summary class="freq-level-title" id="freq-level-${level}"><h2 class="summary-heading">${escapeHtml(levelHeading(level))}</h2></summary>
@@ -42,11 +43,11 @@ function renderLevel(level) {
     let rowIndex = 0;
     for (const w of wordsByLevel.get(level)) {
         html += `
-                <li class="word-row freq-row reveal" style="--i:${Math.min(rowIndex++, 10)}">
+                <li class="word-row freq-row reveal${addToSet ? ` has-add` : ``}" style="--i:${Math.min(rowIndex++, 10)}">
                     <span class="word-haw" lang="haw">${escapeHtml(w.hawaiian)}</span>
                     <span class="word-eng">${escapeHtml(w.english)}</span>
                     <span class="pos-tag">${escapeHtml(posTag(w.pos))}</span>
-                    <a class="set-link" href="${typeHref(w.pos, w.setId)}">${escapeHtml(getLang() === `haw` && w.setHawaiian ? w.setHawaiian : w.setEnglish)}</a>
+                    <a class="set-link" href="${typeHref(w.pos, w.setId)}">${escapeHtml(getLang() === `haw` && w.setHawaiian ? w.setHawaiian : w.setEnglish)}</a>${addToSet ? addToSetButton(w) : ``}
                 </li>`;
     }
     html += `
@@ -55,7 +56,7 @@ function renderLevel(level) {
     return html;
 }
 
-export function initFrequencyView(container, { excludePos = [] } = {}) {
+export function initFrequencyView(container, { excludePos = [], addToSet = false } = {}) {
     groupByLevel(excludePos);
     const selected = readLevels();
 
@@ -75,7 +76,7 @@ export function initFrequencyView(container, { excludePos = [] } = {}) {
         const levels = LEVELS.filter(level => selected.has(level));
         levelsContainer.innerHTML = levels.length === 0
             ? `<p class="freq-empty">${escapeHtml(t(`wordBank.freq.empty`))}</p>`
-            : levels.map(renderLevel).join(``);
+            : levels.map(level => renderLevel(level, addToSet)).join(``);
     }
 
     function titleChips() {

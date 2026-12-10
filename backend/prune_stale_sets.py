@@ -8,7 +8,8 @@ Options:
     --analytics    also prune set_events / attempt_events for dead sets (history; off by default)
     --db PATH      database file (default hawaiian.db)
 
-Valid set keys: path ids from index.json, `freq-N`, `type:<pos>`, `cat:<pos>/<in_category_english>`.
+Valid set keys: path ids from index.json, `freq-N`, `type:<pos>`, `cat:<pos>/<in_category_english>`,
+`type:custom`, and `custom:<id>` for sets still in custom_sets. With --words, custom set cards for dead words go too.
 Accounts, achievements, stats, unit progress and quiz results are never touched.
 """
 import argparse
@@ -43,9 +44,11 @@ def load_valid():
     return ids, pos_seen, cats, words
 
 
-def key_ok(key, ids, pos_seen, cats):
-    if key in ids or key.startswith("freq-"):
+def key_ok(key, ids, pos_seen, cats, custom_ids):
+    if key in ids or key.startswith("freq-") or key == "type:custom":
         return True
+    if key.startswith("custom:"):
+        return key[7:] in custom_ids
     if key.startswith("type:"):
         return key[5:] in pos_seen
     if key.startswith("cat:"):
@@ -70,9 +73,13 @@ def main():
         print("backup:", bak)
 
     con = sqlite3.connect(a.db)
+    try:
+        custom_ids = {str(i) for (i,) in con.execute("SELECT id FROM custom_sets")}
+    except sqlite3.OperationalError:  # database from before custom sets
+        custom_ids = set()
     tables = SET_TABLES + (ANALYTICS_TABLES if a.analytics else [])
     for t in tables:
-        stale = [k for (k,) in con.execute(f"SELECT DISTINCT set_key FROM {t}") if not key_ok(k, ids, pos_seen, cats)]
+        stale = [k for (k,) in con.execute(f"SELECT DISTINCT set_key FROM {t}") if not key_ok(k, ids, pos_seen, cats, custom_ids)]
         n = 0
         for k in stale:
             n += con.execute(f"SELECT COUNT(*) FROM {t} WHERE set_key=?", (k,)).fetchone()[0]
@@ -86,6 +93,14 @@ def main():
         print(f"review_states: {len(dead)} of {len(rows)} point at words that no longer exist")
         if a.apply:
             con.executemany("DELETE FROM review_states WHERE id=?", [(i,) for i in dead])
+        try:
+            cards = con.execute("SELECT id, word_key FROM custom_set_cards").fetchall()
+        except sqlite3.OperationalError:  # database from before custom sets
+            cards = []
+        dead = [i for i, k in cards if unicodedata.normalize("NFC", k) not in words]
+        print(f"custom_set_cards: {len(dead)} of {len(cards)} point at words that no longer exist")
+        if a.apply and dead:   # an empty executemany still fails on a database without the table
+            con.executemany("DELETE FROM custom_set_cards WHERE id=?", [(i,) for i in dead])
 
     if a.apply:
         con.commit()

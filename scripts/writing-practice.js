@@ -71,7 +71,7 @@ restartButton.addEventListener(`click`, () => {
 });
 
 window.addEventListener(`keydown`, (event) => {
-    if(event.key === `Enter`) {
+    if(event.key === `Enter` && !event.target.closest?.(`#word a`)) {   // not the empty-set link
         event.preventDefault(); // stops Enter from "clicking" a focused button
         checkWord();
     }
@@ -128,7 +128,11 @@ const progressText = (done, total) => t(`practice.progress`, { done, total });
 let wordNoteKey = null;
 function showNote(key) {
     wordNoteKey = key;
-    word.textContent = t(key);
+    paintNote();
+}
+function paintNote() {
+    if (wordNoteKey.endsWith(`-html`)) word.innerHTML = `<span>${t(wordNoteKey)}</span>`;
+    else word.textContent = t(wordNoteKey);
 }
 const wordTitleText = () => t(translateTo === `hawaiian` ? `writing.translateTo.hawaiian` : `writing.translateTo.english`);
 
@@ -641,7 +645,8 @@ function checkWord() {
 // Empty deck: tell the user where to go instead of showing a blank prompt
 function showEmptyHint() {
     word.classList.add(`word-hint`);
-    showNote(currSetKey === null ? `practice.pickSet` : `practice.noWords`);
+    const custom = currSetKey?.startsWith(`custom:`) || currSetKey === `type:custom`;
+    showNote(custom ? `practice.customEmpty-html` : currSetKey === null ? `practice.pickSet` : `practice.noWords`);
     wordTitle.innerText = ``;
     disableHint();
 }
@@ -652,7 +657,7 @@ onLangChange(() => {
     paintCurrStreak();
     paintMaxStreak();
     paintHintButton();
-    if (wordNoteKey !== null) word.textContent = t(wordNoteKey);
+    if (wordNoteKey !== null) paintNote();
     if (wordTitle.textContent !== ``) wordTitle.innerText = wordTitleText();
     if (pass === `retry` && !retryLabel.hidden) retryLabel.innerText = t(`writing.retry`, { n: retryIndex + 1, total: retryList.length });
     if (!caughtUp.hidden) paintNextDue();

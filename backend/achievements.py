@@ -1,4 +1,4 @@
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from models import UserStats, SetProgress, QuizResult
 
@@ -39,9 +39,11 @@ ACHIEVEMENTS = (
 # Current value per ladder for a user. The "setstreak-perfect" achievement uses its own value
 def values_for(db, user_id):
     stats = db.get(UserStats, user_id)
-    best_set = db.query(func.max(SetProgress.best_writing_streak)).filter(SetProgress.user_id == user_id).scalar()
+    # custom sets can be made to order, so they count toward neither set-streak ladder
+    built_in = ~or_(SetProgress.set_key.like("custom:%"), SetProgress.set_key == "type:custom")
+    best_set = db.query(func.max(SetProgress.best_writing_streak)).filter(SetProgress.user_id == user_id, built_in).scalar()
     perfect = db.query(func.count(SetProgress.id)).filter(
-        SetProgress.user_id == user_id, SetProgress.perfect_run.is_(True)).scalar()
+        SetProgress.user_id == user_id, SetProgress.perfect_run.is_(True), built_in).scalar()
     quizzes = db.query(func.count(QuizResult.id)).filter(QuizResult.user_id == user_id).scalar()
     perfect_quizzes = db.query(func.count(QuizResult.id)).filter(
         QuizResult.user_id == user_id, QuizResult.score >= QuizResult.question_count - 1e-9).scalar()

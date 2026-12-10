@@ -16,6 +16,8 @@ export const BACKEND_ERRORS = {
   "Too many events, slow down": `errors.tooManyEvents`,
   "Not authorized": `admin.gate.denied.title`,
   "The From date is after the To date": `admin.f.badDate`,
+  "Set not found": `errors.setNotFound`,
+  "You can have at most 50 sets": `errors.tooManySets`,
 };
 
 export function mapBackendError(detail) {

@@ -542,3 +542,32 @@ practice-layout {
 @media (max-width: 400px) {
     #word-options #num-progress { margin: 0; }
 }
+
+/***********************************************
+* Custom sets: names keep the user's own capitals; the empty-set link sits on its own line
+*************************************************/
+#main-content #category-title.user-name {
+    text-transform: none;
+    overflow-wrap: anywhere;
+}
+
+.set-choice-container button[data-type="custom"] {
+    text-transform: none;
+}
+
+.set-choice-container button[data-type="custom"] span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    max-width: 100%;
+}
+
+#word a, #card .card-face a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    color: inherit;
+    text-decoration: underline;
+}

@@ -92,6 +92,8 @@ Errors,Please enter a password,,errors.needPassword
 Errors,Password too long,,errors.passwordTooLong
 Errors,Password is incorrect,,errors.passwordIncorrect
 Errors,"Too many events, slow down",,errors.tooManyEvents
+Errors,Set not found,,errors.setNotFound
+Errors,You can have at most 50 sets,,errors.tooManySets
 Errors,Error loading word data. Please refresh and try again.,,errors.wordDataLoad
 Flashcards,Answer: {text},,flashcards.announce.answer
 Flashcards,Card {n} of {total}. {text},,flashcards.announce.card
@@ -941,3 +943,72 @@ Admin analytics,Try again,,admin.state.error.btn
 Admin analytics,No quiz data yet,,admin.state.noQuiz.title
 Admin analytics,Quizzes will show up here once people take them.,,admin.state.noQuiz.text
 Admin analytics,No direction,,admin.dir.unknown
+Common (header/footer/buttons),My sets,,header.nav.mySets
+My sets,My sets | ʻŌlelo Hawaiʻi,,mySets.pageTitle
+My sets,My sets,,mySets.title
+My sets,Build your own flashcard sets from word bank words.,,mySets.intro
+My sets,"<a href=""/pages/login.html"">Log in</a> to make your own sets.",,mySets.loginPrompt-html
+My sets,Loading your sets…,,mySets.loading
+My sets,Couldn't load your sets. Please try again.,,mySets.loadFailed
+My sets,Try again,,mySets.retry
+My sets,New set,,mySets.new
+My sets,Set name,,mySets.nameLabel
+My sets,Name your set,,mySets.namePlaceholder
+My sets,Create,,mySets.create
+My sets,You have no sets yet. Name one above to get started.,,mySets.empty
+My sets,Cards: {count},,mySets.cardCount
+My sets,Edit,,mySets.edit
+My sets,Edit {name},,mySets.edit.aria
+My sets,Flashcards,,mySets.flashcards
+My sets,Writing,,mySets.writing
+My sets,Study all my sets,,mySets.studyAll
+My sets,Add words to study this set.,,mySets.studyEmpty
+My sets,All my sets,,mySets.back
+My sets,Rename,,mySets.rename
+My sets,Save,,mySets.save
+My sets,Cancel,,mySets.cancel
+My sets,Delete,,mySets.delete
+My sets,Delete {name},,mySets.delete.aria
+My sets,Delete this set?,,mySets.deleteTitle
+My sets,"""{name}"" will be deleted along with its favorite and saved progress. This cannot be undone.",,mySets.deleteConfirm
+My sets,That set was not found.,,mySets.notFound
+My sets,Search the word bank,,mySets.search
+My sets,Hawaiian or English,,mySets.searchPlaceholder
+My sets,No words found.,,mySets.searchNone
+My sets,Search results,,mySets.results
+My sets,Cards in this set,,mySets.cards
+My sets,No cards yet. Search above to add words.,,mySets.noCards
+My sets,Add,,mySets.add
+My sets,Add {word},,mySets.add.aria
+My sets,Added,,mySets.added
+My sets,Remove,,mySets.remove
+My sets,Remove {word},,mySets.remove.aria
+My sets,Move {word} up,,mySets.moveUp.aria
+My sets,Move {word} down,,mySets.moveDown.aria
+My sets,{word} moved to position {position},,mySets.moved
+My sets,{word} added,,mySets.addedNote
+My sets,{word} removed,,mySets.removedNote
+My sets,Words no longer in the word bank: {count},,mySets.missingWords
+My sets,Remove them,,mySets.missingRemove
+My sets,You can have up to 50 sets.,,mySets.limitSets
+My sets,200 cards max,,mySets.limitCards
+My sets,Names can be up to 60 characters.,,mySets.nameTooLong
+My sets,Enter a name for the set.,,mySets.nameRequired
+My sets,Couldn't save that change. Please try again.,,mySets.saveFailed
+Practice sets,My sets,,practice.type.custom
+Practice sets,"This set has no words yet. <a href=""/pages/my-sets.html"">Add some on My sets</a>",,practice.customEmpty-html
+Practice sets,That custom set isn't available. Check that you're logged in.,,practice.customUnavailable
+Word bank,Add to set,,wordBank.addToSet
+Word bank,Add {word} to a set,,wordBank.addToSet.aria
+Word bank,"Add ""{word}"" to a set",,wordBank.addToSet.title
+Word bank,New set name,,wordBank.addToSet.newSet
+Word bank,Create and add,,wordBank.addToSet.create
+Word bank,200 cards max,,wordBank.addToSet.full
+Word bank,You have no sets yet.,,wordBank.addToSet.empty
+Word bank,Loading your sets…,,wordBank.addToSet.loading
+Word bank,"<a href=""/pages/login.html"">Log in</a> to save words to your own sets.",,wordBank.addToSet.loginPrompt-html
+Word bank,Couldn't save that change. Please try again.,,wordBank.addToSet.failed
+Word bank,Couldn't load your sets. Please try again.,,wordBank.addToSet.loadFailed
+Word bank,You can have up to 50 sets.,,wordBank.addToSet.limitSets
+Word bank,Done,,wordBank.addToSet.done
+Profile,Writing,,profile.favorites.writing

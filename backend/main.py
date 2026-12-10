@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from database import Base, engine, SessionLocal
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -15,8 +16,8 @@ from typing import Literal, Optional
 from sqlalchemy import false, func
 from sqlalchemy.exc import IntegrityError
 
-from models import User, FavoriteSet, ContinueSet, UserStats, SetProgress, SetCompletion, UserAchievement, SetEvent, AttemptEvent, QuizResult, LearningProgress, UnitProgress, TutorialSeen, ReviewState
-from schemas import TutorialSeenIn, ReviewStateBatch, ReviewStateItem, ReviewStateDelete,UserRegister, DeleteAccount, UserEdit, PasswordEdit, UserLogin, ToggleFavoriteSet, UpdateContinueStudy, ActivityEvent, StudyEventBatch, QuizResultIn, LearningProgressIn, UnitProgressIn, UNITS_PER_TARGET
+from models import User, FavoriteSet, ContinueSet, UserStats, SetProgress, SetCompletion, UserAchievement, SetEvent, AttemptEvent, QuizResult, LearningProgress, UnitProgress, TutorialSeen, ReviewState, CustomSet, CustomSetCard, MAX_CUSTOM_SETS, is_custom_key
+from schemas import CustomSetCreate, CustomSetRename, CustomSetCards, TutorialSeenIn, ReviewStateBatch, ReviewStateItem, ReviewStateDelete,UserRegister, DeleteAccount, UserEdit, PasswordEdit, UserLogin, ToggleFavoriteSet, UpdateContinueStudy, ActivityEvent, StudyEventBatch, QuizResultIn, LearningProgressIn, UnitProgressIn, UNITS_PER_TARGET
 import achievements
 import admin_routes
 from analytics_views import create_views
@@ -135,6 +136,9 @@ def user_delete(password: DeleteAccount, token=Depends(oauth2_scheme), database 
         database.query(UnitProgress).filter(UnitProgress.user_id == user.user_id).delete()
         database.query(TutorialSeen).filter(TutorialSeen.user_id == user.user_id).delete()
         database.query(ReviewState).filter(ReviewState.user_id == user.user_id).delete()
+        own_set_ids = database.query(CustomSet.id).filter(CustomSet.user_id == user.user_id)
+        database.query(CustomSetCard).filter(CustomSetCard.set_id.in_(own_set_ids.scalar_subquery())).delete(synchronize_session=False)
+        database.query(CustomSet).filter(CustomSet.user_id == user.user_id).delete()
 
         database.delete(user)
         database.commit()
@@ -198,17 +202,127 @@ def password_edit(password_data: PasswordEdit, token=Depends(oauth2_scheme), dat
     else:
         raise HTTPException(status_code=403, detail="Password is incorrect")
 
+# Custom sets. A set that is not the caller's is a 404, the same as a missing one.
+def _owned_set(database, user_id, set_id):
+    custom_set = database.query(CustomSet).filter((CustomSet.id == set_id) & (CustomSet.user_id == user_id)).first()
+    if not custom_set:
+        raise HTTPException(status_code=404, detail="Set not found")
+    return custom_set
+
+# Saving a favorite or a place in "custom:<id>" needs an owned set
+def _check_custom_key(database, user_id, set_key):
+    if set_key.startswith("custom:"):
+        match = re.fullmatch(r"custom:([1-9][0-9]{0,17})", set_key)
+        if not match:
+            raise HTTPException(status_code=404, detail="Set not found")
+        _owned_set(database, user_id, int(match.group(1)))
+
+def _card_keys(database, set_id):
+    rows = database.query(CustomSetCard.word_key).filter(CustomSetCard.set_id == set_id).order_by(CustomSetCard.position).all()
+    return [key for (key,) in rows]
+
+def _add_cards(database, set_id, word_keys):
+    database.add_all([CustomSetCard(set_id=set_id, word_key=key, position=i) for i, key in enumerate(word_keys)])
+
+def _set_out(database, custom_set):
+    return {"id": custom_set.id, "name": custom_set.name, "word_keys": _card_keys(database, custom_set.id)}
+
+# Saved places in a changed or deleted set (and in the merged deck of all sets) no longer line up
+def _drop_continue_rows(database, user_id, set_id):
+    database.query(ContinueSet).filter(
+        (ContinueSet.user_id == user_id) & ContinueSet.set_key.in_([f"custom:{set_id}", "type:custom"])
+    ).delete(synchronize_session=False)
+
+# Favorites/continue rows store names and sizes from save time; custom rows get the live ones.
+# Rows whose set is gone are left out. The changes are for the response only and are never committed.
+def _with_live_custom(database, user_id, rows):
+    if not any(is_custom_key(row.set_key) for row in rows):
+        return rows
+    names = dict(database.query(CustomSet.id, CustomSet.name).filter(CustomSet.user_id == user_id).all())
+    cards = database.query(CustomSetCard.set_id, CustomSetCard.word_key).filter(CustomSetCard.set_id.in_(list(names))).all()
+    live = {f"custom:{set_id}": (name, sum(1 for card in cards if card.set_id == set_id)) for set_id, name in names.items()}
+    result = []
+    for row in rows:
+        if row.set_key == "type:custom":
+            if not names:
+                continue
+            # the client saves this deck's label in one language only
+            row.set_name_haw = row.set_name_eng = row.set_name_eng or row.set_name_haw
+            row.set_size = len({card.word_key for card in cards})
+        elif is_custom_key(row.set_key):
+            if row.set_key not in live:
+                continue
+            name, row.set_size = live[row.set_key]
+            row.set_name_haw = row.set_name_eng = name
+        result.append(row)
+    return result
+
+@app.get("/custom-sets")
+def get_custom_sets(token=Depends(oauth2_scheme), database=Depends(get_db)):
+    user = get_current_user(token, database)
+    sets = database.query(CustomSet).filter(CustomSet.user_id == user.user_id).order_by(CustomSet.id).all()
+    return {"sets": [_set_out(database, s) for s in sets]}
+
+@app.post("/custom-sets")
+def create_custom_set(data: CustomSetCreate, token=Depends(oauth2_scheme), database=Depends(get_db)):
+    user = get_current_user(token, database)
+    if database.query(CustomSet).filter(CustomSet.user_id == user.user_id).count() >= MAX_CUSTOM_SETS:
+        raise HTTPException(status_code=409, detail="You can have at most 50 sets")
+    custom_set = CustomSet(user_id=user.user_id, name=data.name)
+    database.add(custom_set)
+    database.flush()  # assigns the id
+    _add_cards(database, custom_set.id, dict.fromkeys(data.word_keys))
+    database.commit()
+    return _set_out(database, custom_set)
+
+@app.patch("/custom-sets/{set_id}")
+def rename_custom_set(set_id: int, data: CustomSetRename, token=Depends(oauth2_scheme), database=Depends(get_db)):
+    user = get_current_user(token, database)
+    custom_set = _owned_set(database, user.user_id, set_id)
+    custom_set.name = data.name
+    custom_set.updated_at = datetime.utcnow()
+    database.commit()
+    return _set_out(database, custom_set)
+
+# Replaces the whole card list (add, remove and reorder); duplicates keep their first place
+@app.put("/custom-sets/{set_id}/cards")
+def put_custom_set_cards(set_id: int, data: CustomSetCards, token=Depends(oauth2_scheme), database=Depends(get_db)):
+    user = get_current_user(token, database)
+    custom_set = _owned_set(database, user.user_id, set_id)
+    word_keys = list(dict.fromkeys(data.word_keys))
+    if word_keys != _card_keys(database, set_id):
+        database.query(CustomSetCard).filter(CustomSetCard.set_id == set_id).delete()
+        _add_cards(database, set_id, word_keys)
+        _drop_continue_rows(database, user.user_id, set_id)
+        custom_set.updated_at = datetime.utcnow()
+        database.commit()
+    return _set_out(database, custom_set)
+
+# Review schedules are per word and shared with the built-in sets, so they stay
+@app.delete("/custom-sets/{set_id}")
+def delete_custom_set(set_id: int, token=Depends(oauth2_scheme), database=Depends(get_db)):
+    user = get_current_user(token, database)
+    custom_set = _owned_set(database, user.user_id, set_id)
+    database.query(CustomSetCard).filter(CustomSetCard.set_id == set_id).delete()
+    _drop_continue_rows(database, user.user_id, set_id)
+    for model in (FavoriteSet, SetProgress, SetCompletion):
+        database.query(model).filter((model.user_id == user.user_id) & (model.set_key == f"custom:{set_id}")).delete()
+    database.delete(custom_set)
+    database.commit()
+    return {"deleted": True}
+
 # Get user's favorites
 @app.get("/favorites")
 def get_favorites(token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
     favorites = database.query(FavoriteSet).filter(FavoriteSet.user_id == user.user_id).all()
-    return {"favorites": favorites}
+    return {"favorites": _with_live_custom(database, user.user_id, favorites)}
 
 # Add/remove a favorite set
 @app.post("/favorites")
 def toggle_favorite(set_data: ToggleFavoriteSet, token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
+    _check_custom_key(database, user.user_id, set_data.set_key)
     existing_favorite_set = database.query(FavoriteSet).filter((FavoriteSet.user_id == user.user_id) & 
                                                                (FavoriteSet.set_key == set_data.set_key)).first()
     if existing_favorite_set:
@@ -365,12 +479,13 @@ def get_continue_sets(token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
     continue_sets = database.query(ContinueSet).filter(ContinueSet.user_id == user.user_id).order_by(ContinueSet.time_studied.desc()).all()
 
-    return { "continue_sets": continue_sets }
+    return { "continue_sets": _with_live_custom(database, user.user_id, continue_sets) }
 
 # Saves a user's place in a set
 @app.post("/continue-sets")
 def update_continue_sets(continue_data: UpdateContinueStudy, token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
+    _check_custom_key(database, user.user_id, continue_data.set_key)
 
     # checks if a user already has that set saved (one entry per set, whatever the frequency level)
     existing_continue_set = database.query(ContinueSet).filter((ContinueSet.user_id == user.user_id) &
@@ -480,7 +595,7 @@ def record_activity(event: ActivityEvent, token=Depends(oauth2_scheme), database
                 progress.best_writing_streak = max(progress.best_writing_streak, event.streak)
                 if event.full_set and event.set_size and event.streak >= event.set_size:
                     progress.perfect_run = True
-        elif event.type == "set_completed" and event.full_set and event.set_key:
+        elif event.type == "set_completed" and event.full_set and event.set_key and not is_custom_key(event.set_key):
             # Each (set, frequency level) counts once
             level = event.min_frequency
             already = database.query(SetCompletion).filter(

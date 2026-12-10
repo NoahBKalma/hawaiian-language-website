@@ -1,0 +1,45 @@
+/* My Sets page (pages/my-sets.html). Tokens and shared components come from site.css. */
+.page-hero.page-hero--flat.ms-hero { padding-block: clamp(1.75rem, 4vw, 2.75rem) var(--space-3); }
+.ms-hero h1 { font-size: var(--fs-h2); }
+
+#my-sets { display: flex; flex-direction: column; gap: var(--space-5); }
+#my-sets h2 { font-size: var(--fs-h3); overflow-wrap: anywhere; }
+#my-sets h3 { overflow-wrap: anywhere; }
+
+.ms-new { max-width: 34rem; }
+.ms-inline { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.ms-inline .input { flex: 1 1 12rem; width: auto; min-width: 0; }
+
+.ms-sets { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); }
+.ms-set { min-width: 0; }
+.ms-manage { margin-top: auto; padding-top: var(--space-2); border-top: 1px solid var(--sand-deep); justify-content: space-between; }
+.ms-study { display: flex; flex-direction: column; gap: var(--space-2); }
+.ms-study .btn-primary { min-height: 44px; font-size: .95rem; padding-inline: 1.1rem; }
+
+.ms-back { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+.ms-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.ms-heading .ms-name-form { flex: 1; max-width: 40rem; }
+
+.ms-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); align-items: start; }
+@media (max-width: 800px) { .ms-columns { grid-template-columns: minmax(0, 1fr); } }
+
+.ms-rows { list-style: none; margin: 0; padding: 0; }
+.ms-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); min-height: 56px; padding: var(--space-2) 0; border-bottom: 1px solid var(--sand-deep); }
+.ms-word { display: flex; flex: 1 1 11rem; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.ms-haw { font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; color: var(--ocean-deep); }
+.ms-controls { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+
+.ms-btn-plain { color: var(--ocean-deep); text-decoration: underline; }
+.ms-btn-plain:hover { background: var(--ocean-mist); }
+.ms-btn-plain--danger { color: var(--danger); }
+.ms-btn-danger { background: var(--danger); color: var(--white); }
+.ms-btn-danger:hover { background: var(--danger-deep); }
+
+.ms-notice { padding: var(--space-3) var(--space-4); border-radius: var(--r-md); background: var(--plumeria-soft); font-weight: 600; }
+.ms-missing, .ms-failed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+
+.ms-dialog { width: min(30rem, 100% - 1.5rem); padding: var(--space-5); border: 0; border-radius: var(--r-lg); background: var(--sand-soft); color: var(--koa); box-shadow: var(--shadow-lift); }
+.ms-dialog::backdrop { background: rgba(8, 52, 62, .55); }
+.ms-dialog h2 { font-size: var(--fs-h3); margin-bottom: var(--space-3); }
+.ms-dialog p { overflow-wrap: anywhere; }
+.ms-dialog-actions { justify-content: flex-end; margin-top: var(--space-5); }

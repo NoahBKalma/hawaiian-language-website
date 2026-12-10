@@ -24,8 +24,11 @@ Connect setOnSetChange in html files to run on flashcard change
 */
 
 // Puts all words into map by word type
+// custom-sets.js goes first so its request runs while the word bundle loads
+import { rawCustomSets } from "/scripts/custom-sets.js";
 import { adjectives, adverbs, conjunctions, nouns, prepositions, pronouns, short_phrases, verbs, interjections, setsById, allWordEntries } from "../scripts/compile-words.js";
 import { FREQ_LEVELS } from "../scripts/word-utils.js";
+import { firstEntryByKey, resolveSet, dedupeByKey } from "/scripts/custom-set-utils.js";
 import { POS_LABELS, escapeHtml } from "../scripts/vocab-shared.js";
 import { getPref, setPref } from "/scripts/prefs.js";
 import { t, getLang, onLangChange } from "/scripts/i18n.js";
@@ -33,8 +36,12 @@ import { t, getLang, onLangChange } from "/scripts/i18n.js";
 // Flashcards and writing practice remember their own last set
 const PAGE = document.getElementById(`card`) ? `flashcards` : `writing`;
 
-// Display names of each word type, plus the frequency pseudo type
-const TYPE_LABELS = { ...POS_LABELS, frequency: { en: `Frequency`, haw: `Huina` } };
+// Display names of each word type, plus the frequency and custom ("My sets") pseudo types
+const TYPE_LABELS = {
+    ...POS_LABELS,
+    frequency: { en: `Frequency`, haw: `Huina` },
+    custom: { get en() { return t(`practice.type.custom`); }, get haw() { return t(`practice.type.custom`); } }
+};
 
 const allWordsByType = new Map([
     [`adjectives`, adjectives],
@@ -64,6 +71,17 @@ for (let level = 5; level >= 1; level--) {
     });
 }
 allWordsByType.set(`frequency`, frequencySets);
+
+// The user's own sets, as one more pseudo type (only when signed in and there are any)
+const customSets = new Map();
+if (rawCustomSets.length > 0) {
+    const entryByKey = firstEntryByKey(allWordEntries);
+    for (const raw of rawCustomSets) {
+        const setObj = resolveSet(raw, entryByKey);
+        customSets.set(setObj.id, setObj);
+    }
+    allWordsByType.set(`custom`, customSets);
+}
 
 const setTitle = document.getElementById(`category-title`);
 
@@ -125,8 +143,12 @@ export function title(str) {
 }
 
 function updateTitle() {
-    if(currSet) { setTitle.innerHTML = currSet; return; }
-    if(currCategory) { setTitle.innerHTML = currCategory; return; }
+    setTitle.classList.toggle(`user-name`, currType === `custom` && currSet !== null);   // the user's own capitals are kept
+    customNote.hidden = !(customMissing && currType === null);
+    customNote.textContent = customNote.hidden ? `` : t(`practice.customUnavailable`);
+    if(currSet) { setTitle.innerHTML = escapeHtml(currSet); return; }
+    if(currCategory) { setTitle.innerHTML = escapeHtml(currCategory); return; }
+    if(currType === `custom`) { setTitle.textContent = t(`practice.type.custom`); return; }
     if(currType) { setTitle.innerHTML = title(currType.replace(/_/g, ` `)); return; }
     setTitle.innerHTML = t(`practice.selectSet`);
 }
@@ -136,6 +158,13 @@ const resumeLink = document.createElement(`p`);
 resumeLink.className = `resume-link`;
 resumeLink.hidden = true;
 setTitle.after(resumeLink);
+
+// Shown when ?set= names a custom set that did not load (signed out, load failed, deleted or not theirs)
+const customNote = document.createElement(`p`);
+customNote.className = `resume-link`;
+customNote.hidden = true;
+setTitle.after(customNote);
+let customMissing = false;
 
 // Display name of a selection key (a set id, `cat:<pos>/<category>` or `type:<pos>`) in the site language, or null when it no longer exists
 function nameForKey(key) {
@@ -152,7 +181,7 @@ function nameForKey(key) {
         return eng ? names.eng : names.haw;
     }
     if (key.startsWith(`type:`)) {
-        const names = TYPE_LABELS[key.slice(5)];
+        const names = typeHasSets(key.slice(5)) ? TYPE_LABELS[key.slice(5)] : null;
         return names ? (eng ? names.en : names.haw) : null;
     }
     return null;
@@ -196,7 +225,7 @@ export let minFrequency = 1;
 let filterSetting = 1;           // what the user picked in the filter chips
 
 function findSet(id) {
-    return setsById.get(id) ?? frequencySets.get(id) ?? null;
+    return setsById.get(id) ?? frequencySets.get(id) ?? customSets.get(id) ?? null;
 }
 
 function typeHasSets(type) {
@@ -233,10 +262,11 @@ if (window.location.search.length > 1) {   // URLSearchParams.size is missing on
             const pos = setKey.slice(5);
             if (typeHasSets(pos)) selType = pos;
         }
+        customMissing = selType === null && (setKey.startsWith(`custom:`) || setKey === `type:custom`);
     } else if (setName !== null) {
         let done = false;
         for (const [wordType, wordsInType] of allWordsByType) {
-            if (wordType === `frequency`) continue;
+            if (wordType === `frequency` || wordType === `custom`) continue;
             for (const [key, setObj] of wordsInType) {
                 if (setObj[`category_hawaiian`] === setName) { // Set (inside or outside a category)
                     selectSet(setObj);
@@ -280,7 +310,7 @@ export function currSetDisplayNames() {
 // Recomputes the exported selection variables from the selection state
 function refreshSelection() {
     currType = selType;
-    minFrequency = selType === `frequency` ? 1 : filterSetting;
+    minFrequency = selType === `frequency` || selType === `custom` ? 1 : filterSetting;   // pseudo types are never filtered
 
     if (selType === null) currSetKey = null;
     else if (selSetId !== null) currSetKey = selSetId;
@@ -308,7 +338,9 @@ function addSetButton(currHTML, label, language, attrs) {
     if (attrs.setId !== undefined) dataAttrs += ` data-set-id="${escapeHtml(attrs.setId)}"`;
     if (attrs.category !== undefined) dataAttrs += ` data-category="${escapeHtml(attrs.category)}"`;
     const index = Math.min((currHTML.match(/<button/g) ?? []).length, 10); // stagger index for the reveal animation
-    currHTML += `<button class="reveal" style="--i:${index}" lang="${language}"${dataAttrs}>${label}</button>`;
+    // A user's set name can be long: it is clamped on the tile (the full name is its accessible name and the page title once picked)
+    const text = attrs.type === `custom` ? `<span>${escapeHtml(label)}</span>` : escapeHtml(label);
+    currHTML += `<button class="reveal" style="--i:${index}" lang="${language}"${dataAttrs}>${text}</button>`;
     return currHTML;
 }
 
@@ -446,7 +478,7 @@ if (frequencyFilter) {
 // Filter chips are only for real word types; frequency sets already are a frequency
 function updateFilterUI() {
     if (!frequencyFilter) return;
-    frequencyFilter.classList.toggle(`hidden`, currType === null || currType === `frequency`);
+    frequencyFilter.classList.toggle(`hidden`, currType === null || currType === `frequency` || currType === `custom`);
     frequencyFilter.querySelectorAll(`button[data-min]`).forEach(chip => {
         const active = parseInt(chip.dataset.min, 10) === filterSetting;
         chip.setAttribute(`aria-pressed`, active);
@@ -478,14 +510,14 @@ function writeWordList(rebuild) {
     let totalWords = 0;
     let shownWords = 0;
 
-    for(const setObj of selectedSets()) {
-        for(const word of setObj[`words`]) {
-            totalWords++;
-            if(word.frequency < minFrequency) continue; // frequency filter (applied before origWordList is captured)
-            shownWords++;
-            if(rebuild) currWordList.push(word);
-            wordListHTML += `<li>${currWordLanguage === `hawaiian` ? word.hawaiian : word.english}</li>`;
-        }
+    const selected = selectedSets().flatMap(setObj => setObj[`words`]);
+    // A word held by several custom sets shows once in the merged deck
+    for(const word of currType === `custom` ? dedupeByKey(selected) : selected) {
+        totalWords++;
+        if(word.frequency < minFrequency) continue; // frequency filter (applied before origWordList is captured)
+        shownWords++;
+        if(rebuild) currWordList.push(word);
+        wordListHTML += `<li>${currWordLanguage === `hawaiian` ? word.hawaiian : word.english}</li>`;
     }
 
     if(shownWords === 0 && totalWords > 0)
