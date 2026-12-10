@@ -1,10 +1,13 @@
 import os
+from pathlib import Path
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-# sets path for sqlite file
-SQLALCHEMY_DATABASE_URL = "sqlite:///./hawaiian.db"
+# The database file sits next to this file (backend/hawaiian.db) whatever folder uvicorn or alembic is started from.
+# Set DATABASE_URL to use another database (alembic's migrations/env.py reads this same value).
+_DEFAULT_DB_PATH = Path(__file__).resolve().parent / "hawaiian.db"
+SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{_DEFAULT_DB_PATH}")
 
 # Applies to every new connection. The busy timeout makes a blocked write wait instead of failing with
 # "database is locked". Write-ahead logging (WAL) lets readers and the writer overlap, but it keeps extra
@@ -19,6 +22,8 @@ def configure_sqlite(target_engine, wal=None):
         # journal_mode is stored in the database file, so always set it explicitly (DELETE is the default)
         cursor.execute(f"PRAGMA journal_mode={'WAL' if use_wal else 'DELETE'}")
         cursor.execute("PRAGMA busy_timeout=5000")
+        # SQLite ignores foreign keys unless this is on for each connection; it makes ON DELETE CASCADE work
+        cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
 # creates the sql engine

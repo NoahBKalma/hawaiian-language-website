@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 import prune_stale_sets
 from conftest import TestSession
 from database import Base
-from models import ContinueSet, CustomSet, CustomSetCard, FavoriteSet, SetCompletion, SetProgress
+from models import CustomSet, CustomSetCard, SetCompletion, UserSet
 
 KEYS = ["wai|water", "ʻai|food", "hale|house"]
 
@@ -117,7 +117,10 @@ def test_live_names_card_changes_and_delete(client, auth):
                 headers=auth)
     assert client.delete(f"/custom-sets/{set_id}", headers=auth).status_code == 200
     assert [r["set_key"] for r in favorites(client, auth)] == ["type:custom"]
-    assert (count(FavoriteSet), count(ContinueSet), count(SetProgress)) == (1, 0, 0)
+    # only the merged deck's favorite is left; its saved place was cleared and the deleted set's row is gone
+    with TestSession() as db:
+        [row] = db.query(UserSet).all()
+    assert (row.set_key, row.is_favorite, row.last_studied, row.best_writing_streak) == ("type:custom", True, None, 0)
 
 
 def test_type_custom_rows_hidden_without_sets(client, auth):
@@ -145,11 +148,11 @@ def test_pruner_keeps_existing_custom_sets(tmp_path, monkeypatch):
     con.execute("INSERT INTO custom_sets (id, user_id, name, created_at, updated_at) VALUES (1, 1, 'a', 0, 0)")
     con.execute("INSERT INTO custom_set_cards (set_id, word_key, position) VALUES (1, 'gone|gone', 0)")
     for key in ("custom:1", "custom:2", "type:custom"):
-        con.execute("INSERT INTO favorites (user_id, set_key) VALUES (1, ?)", (key,))
+        con.execute("INSERT INTO user_sets (user_id, set_key, is_favorite) VALUES (1, ?, 1)", (key,))
     con.commit()
     monkeypatch.setattr(sys, "argv", ["prune", "--apply", "--db", str(path)])
     prune_stale_sets.main()
-    assert {k for (k,) in con.execute("SELECT set_key FROM favorites").fetchall()} == {"custom:1", "type:custom"}
+    assert {k for (k,) in con.execute("SELECT set_key FROM user_sets").fetchall()} == {"custom:1", "type:custom"}
     assert con.execute("SELECT COUNT(*) FROM custom_set_cards").fetchall() == [(1,)]
 
     # a database from before custom sets must not crash it

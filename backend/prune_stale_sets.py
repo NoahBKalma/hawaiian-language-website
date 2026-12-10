@@ -6,7 +6,7 @@ Run from backend/ after pushing new word data:
 Options:
     --words        also prune review_states whose "hawaiian|english" word no longer exists
     --analytics    also prune set_events / attempt_events for dead sets (history; off by default)
-    --db PATH      database file (default hawaiian.db)
+    --db PATH      database file (default backend/hawaiian.db)
 
 Valid set keys: path ids from index.json, `freq-N`, `type:<pos>`, `cat:<pos>/<in_category_english>`,
 `type:custom`, and `custom:<id>` for sets still in custom_sets. With --words, custom set cards for dead words go too.
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORDS = ROOT / "pages" / "word-bank" / "words"
 PREFIX = "/pages/word-bank/words/data/"
 
-SET_TABLES = ["favorites", "continue_sets", "set_progress", "set_completions"]
+SET_TABLES = ["user_sets", "set_completions"]
 ANALYTICS_TABLES = ["set_events", "attempt_events"]
 
 
@@ -61,7 +61,7 @@ def main():
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--words", action="store_true")
     ap.add_argument("--analytics", action="store_true")
-    ap.add_argument("--db", default="hawaiian.db")
+    ap.add_argument("--db", default=str(Path(__file__).resolve().parent / "hawaiian.db"))  # same file as the app, from any folder
     a = ap.parse_args()
 
     ids, pos_seen, cats, words = load_valid()

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, Float, BigInteger, UniqueConstraint, Index, func
+from sqlalchemy import Column, Integer, String, DateTime, Boolean, Float, BigInteger, ForeignKey, UniqueConstraint, Index, func
 
 from database import Base
 
@@ -13,56 +13,49 @@ class User(Base):
     email = Column(String, unique=True)
     password_hash = Column(String)
     # Bumped on a password change; tokens carry the value they were issued with, so older ones stop working.
-    # Existing databases: ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0;
     token_version = Column(Integer, nullable=False, default=0, server_default="0")
+    # Streak and activity counters (one per user, so they live on the user row)
+    cards_studied = Column(Integer, nullable=False, default=0, server_default="0")
+    words_written = Column(Integer, nullable=False, default=0, server_default="0")
+    sets_completed = Column(Integer, nullable=False, default=0, server_default="0")
+    current_streak = Column(Integer, nullable=False, default=0, server_default="0")
+    best_streak = Column(Integer, nullable=False, default=0, server_default="0")
+    last_active_date = Column(String, nullable=True) # YYYY-MM-DD in the user's local time
 
 # unique=True is case-sensitive in SQLite, so these make "Noah" and "noah" collide in the database too.
-# Existing databases: CREATE UNIQUE INDEX ix_users_username_lower ON users (lower(username));
-#                     CREATE UNIQUE INDEX ix_users_email_lower ON users (lower(email));
 Index("ix_users_username_lower", func.lower(User.username), unique=True)
 Index("ix_users_email_lower", func.lower(User.email), unique=True)
 
-# Table for users' favorite sets
-class FavoriteSet(Base):
-    __tablename__ = "favorites"
+# One row per user and set: favorite flag, saved place ("continue") and writing progress live together.
+# A row exists while any of them is set; main.py deletes it once all are back to their defaults.
+class UserSet(Base):
+    __tablename__ = "user_sets"
     __table_args__ = (UniqueConstraint("user_id", "set_key"),)
-    set_id = Column(Integer, primary_key=True)
-    user_id = Column(Integer)
-    set_key = Column(String)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
+    set_key = Column(String, nullable=False)
+    # display names sent by the browser on the last favorite / save (custom sets are shown with their live names)
     set_name_haw = Column(String)
     set_name_eng = Column(String)
+    # favorite: set_size is the card count when it was favorited
+    is_favorite = Column(Boolean, nullable=False, default=False, server_default="0")
     set_size = Column(Integer)
-
-# Table for users' to continue studying sets
-class ContinueSet(Base):
-    __tablename__ = "continue_sets"
-    __table_args__ = (UniqueConstraint("user_id", "set_key"),)
-    set_id = Column(Integer, primary_key=True)
-    user_id = Column(Integer)
-    set_key = Column(String)
-    min_frequency = Column(Integer, default=1)
-    set_name_haw = Column(String)
-    set_name_eng = Column(String)
+    # saved place: all four are NULL when there is none. continue_set_size is kept apart from set_size because it is
+    # the card count at the saved frequency level (the "n of total" on the profile), which can differ from the favorite's.
     last_studied = Column(Integer)
-    set_size = Column(Integer)
-    time_studied = Column(DateTime, default=datetime.utcnow)
-    
-# Table for a user's demo learning-trail progress (one row per level; done_count = targets finished, 0-5)
-class LearningProgress(Base):
-    __tablename__ = "learning_progress"
-    __table_args__ = (UniqueConstraint("user_id", "level"),)
-    progress_id = Column(Integer, primary_key=True)
-    user_id = Column(Integer)
-    level = Column(Integer, default=1)
-    done_count = Column(Integer, default=0)
-    updated_at = Column(DateTime, default=datetime.utcnow)
+    min_frequency = Column(Integer)
+    continue_set_size = Column(Integer)
+    time_studied = Column(DateTime)
+    # writing progress (achievements)
+    best_writing_streak = Column(Integer, nullable=False, default=0, server_default="0")
+    perfect_run = Column(Boolean, nullable=False, default=False, server_default="0")
 
 # Table for per-unit progress (one row per user, level and target; done_count = units finished, 0-12)
 class UnitProgress(Base):
     __tablename__ = "unit_progress"
     __table_args__ = (UniqueConstraint("user_id", "level", "target"),)
     progress_id = Column(Integer, primary_key=True)
-    user_id = Column(Integer)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     level = Column(Integer, default=1)
     target = Column(Integer)
     done_count = Column(Integer, default=0)
@@ -73,7 +66,7 @@ class TutorialSeen(Base):
     __tablename__ = "tutorial_seen"
     __table_args__ = (UniqueConstraint("user_id", "page"),)
     seen_id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     page = Column(String(20), nullable=False)
     seen_at = Column(DateTime, default=datetime.utcnow)
 
@@ -85,7 +78,7 @@ class ReviewState(Base):
         Index("ix_review_states_user_mode", "user_id", "mode"),
     )
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     mode = Column(String(10), nullable=False)               # flashcards | writing
     word_key = Column(String(401), nullable=False)          # hawaiian|english
     ef = Column(Float, nullable=False)
@@ -96,33 +89,12 @@ class ReviewState(Base):
     reviewed_at = Column(BigInteger, nullable=False)        # client ms
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
-# Table for users' streak and activity counters
-class UserStats(Base):
-    __tablename__ = "user_stats"
-    user_id = Column(Integer, primary_key=True)
-    cards_studied = Column(Integer, default=0, nullable=False)
-    words_written = Column(Integer, default=0, nullable=False)
-    sets_completed = Column(Integer, default=0, nullable=False)
-    current_streak = Column(Integer, default=0, nullable=False)
-    best_streak = Column(Integer, default=0, nullable=False)
-    last_active_date = Column(String, nullable=True) # YYYY-MM-DD in the user's local time
-
-# Table for per-set writing progress
-class SetProgress(Base):
-    __tablename__ = "set_progress"
-    __table_args__ = (UniqueConstraint("user_id", "set_key"),)
-    id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, nullable=False)
-    set_key = Column(String, nullable=False)
-    best_writing_streak = Column(Integer, default=0, nullable=False)
-    perfect_run = Column(Boolean, default=False, nullable=False)
-
 # One row per set finished at a given frequency filter level (1 = All ... 5 = most common only)
 class SetCompletion(Base):
     __tablename__ = "set_completions"
     __table_args__ = (UniqueConstraint("user_id", "set_key", "min_frequency"),)
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     set_key = Column(String, nullable=False)
     min_frequency = Column(Integer, nullable=False)
     completed_at = Column(DateTime, nullable=False)
@@ -139,7 +111,7 @@ class CustomSet(Base):
     __tablename__ = "custom_sets"
     __table_args__ = {"sqlite_autoincrement": True}  # a deleted set's id is never reused
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(MAX_SET_NAME), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.utcnow)
@@ -151,7 +123,7 @@ class CustomSetCard(Base):
         Index("ix_custom_set_cards_set_position", "set_id", "position"),
     )
     id = Column(Integer, primary_key=True)
-    set_id = Column(Integer, nullable=False)
+    set_id = Column(Integer, ForeignKey("custom_sets.id", ondelete="CASCADE"), nullable=False)
     word_key = Column(String(401), nullable=False)          # hawaiian|english
     position = Column(Integer, nullable=False)
 
@@ -231,6 +203,6 @@ class UserAchievement(Base):
     __tablename__ = "user_achievements"
     __table_args__ = (UniqueConstraint("user_id", "achievement_id"),)
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False)
     achievement_id = Column(String, nullable=False)
     unlocked_at = Column(DateTime, nullable=False)

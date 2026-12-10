@@ -87,10 +87,6 @@ class UpdateContinueStudy(BaseModel):
             raise ValueError("last_studied cannot be past the end of the set")
         return self
 
-class LearningProgressIn(BaseModel):
-    level: Literal[1] = 1
-    done_count: int = Field(ge=0, le=5)
-
 # Units in every target; keep in sync with scripts/unit-data.js
 UNITS_PER_TARGET = 4
 

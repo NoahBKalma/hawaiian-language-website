@@ -40,8 +40,9 @@ Uvicorn  ->  FastAPI app (main.py)
 | `export_analytics.py` | Command-line tool that writes an analytics-only copy of the database |
 | `admin_analytics.py` | Study analytics queries for the admin page (plain sqlite3, read-only connection to the live database) |
 | `admin_routes.py` | The `/admin/*` routes, all behind `require_admin` (built by `build_router(get_db)` and included from `main.py`) |
-| `tests/` | `conftest.py` (test setup), `test_progress.py`, `test_study_events.py` |
+| `tests/` | `conftest.py` (test setup), `test_progress.py`, `test_study_events.py`, `test_migrations.py`, ... |
 | `requirements.txt` | Runtime dependencies |
+| `alembic.ini`, `migrations/` | Alembic: the database schema as numbered revisions (`migrations/versions/`), see "Database migrations" |
 | `ANALYTICS.md` | How the analytics tables/views work and how to pull them to your PC |
 
 ## The pieces, one by one
@@ -55,7 +56,7 @@ Uvicorn is the process that actually listens on a port and speaks HTTP. You star
 
 ```
 cd backend
-.\.venv\Scripts\python.exe -m uvicorn main:app --reload
+.venv/bin/uvicorn main:app --reload
 ```
 
 `main:app` means "the variable `app` in `main.py`". `--reload` restarts the server when a Python file changes
@@ -80,36 +81,55 @@ can never smuggle in fields like `user_id` or `source`.
 SQLite is a database in a single file, with no server to run. SQLAlchemy lets you describe tables as Python classes
 and query them without writing SQL strings. `database.py` holds:
 
-- `engine`: the connection factory for `sqlite:///./hawaiian.db`. The path is **relative to the directory you start the
-  server from**, which is why commands say `cd backend` first.
+- `engine`: the connection factory for `backend/hawaiian.db`. The path is resolved from `database.py` itself, so it does
+  not matter which folder you start the server (or alembic) from. Set the `DATABASE_URL` environment variable to use
+  another database; alembic reads the same value.
 - `SessionLocal`: makes a session (a unit of work) per request.
 - `Base`: the parent class all models inherit from.
 - `configure_sqlite()`: sets a 5 second busy timeout on every connection, so a write that hits a lock waits instead of
-  failing. Write-ahead logging is opt-in via the environment variable `SQLITE_WAL=1` (recommended on the Pi, left off in
+  failing, and turns on `PRAGMA foreign_keys` (SQLite ignores foreign keys unless each connection asks for them). Write-ahead logging is opt-in via the environment variable `SQLITE_WAL=1` (recommended on the Pi, left off in
   development because its extra `-wal`/`-shm` files made Live Server reload the page).
 
-At startup `main.py` runs `Base.metadata.create_all(engine)`, which creates any table that does not exist yet, and then
-`create_views(engine)` for the analytics views. **There are no migrations.** `create_all` never changes an existing
-table, so adding a column to an existing table needs a manual `ALTER TABLE`. That is why new features use new tables.
+The tables are created and changed only by **Alembic migrations** (see "Database migrations" below). At startup
+(`lifespan` in `main.py`) the app checks that the database is at the newest revision and refuses to start otherwise, with
+a message telling you to run `alembic upgrade head`; it never creates or migrates tables itself, so a forgotten migration
+cannot hide. It then runs `create_views(engine)`: the analytics views are dropped and recreated on every start and are
+not part of the migrations.
 
 ### Tables
 
 | Table | Purpose |
 |---|---|
-| `users` | `user_id`, `username`, `email` (both unique), `password_hash`. IDs are never reused (`sqlite_autoincrement`) |
-| `favorites` | Sets a user starred |
-| `continue_sets` | "Resume here" slot: one row per user and set with `last_studied` and `set_size`. Removed when the set is finished |
-| `user_stats` | One row per user: cards studied, words written, sets completed, current/best daily streak, last active date |
-| `set_progress` | Per user and set: best writing streak and perfect-run flag |
+| `users` | `user_id`, `username`, `email` (both unique, also ignoring case), `password_hash`, `token_version`, and the activity counters: cards studied, words written, sets completed, current/best daily streak, last active date. IDs are never reused (`sqlite_autoincrement`) |
+| `user_sets` | One row per user and set (unique): the favorite, the "resume here" place and the writing progress, see below |
 | `set_completions` | One row per user, set and frequency level that was finished (unique, so it counts once) |
 | `unit_progress` | Per user, level and target (column `target`) (unique): `done_count` units finished (0-12) |
-| `tutorial_seen` | Per user and page (`flashcards` or `writing`) (unique): the first-visit tutorial was shown. New table, so no DB reset is needed |
+| `tutorial_seen` | Per user and page (`flashcards` or `writing`) (unique): the first-visit tutorial was shown |
+| `review_states` | Spaced-repetition schedule per user, mode and word |
 | `user_achievements` | Which achievements a user has unlocked, and when |
-| `set_events`, `attempt_events` | Analytics logs (see `ANALYTICS.md`) |
+| `custom_sets`, `custom_set_cards` | User-made sets (`set_key` `custom:<id>`) and their cards |
+| `set_events`, `attempt_events`, `quiz_results` | Analytics logs (see `ANALYTICS.md`) |
 
-Two design notes worth knowing: the tables reference users by a plain `user_id` integer with **no foreign key**, so the
-database does not enforce the link; the code deletes a user's rows by hand in `/delete-account`. The analytics tables
-skip the link on purpose so their rows can outlive an account.
+**Foreign keys.** Every table a user owns (`user_sets`, `set_completions`, `unit_progress`, `tutorial_seen`,
+`review_states`, `user_achievements`, `custom_sets`) has `user_id REFERENCES users ON DELETE CASCADE`, and
+`custom_set_cards.set_id` cascades from `custom_sets`. So `/delete-account` only anonymizes the analytics rows and then
+deletes the user row; the database removes everything else. The analytics tables have **no** foreign key on purpose:
+their rows outlive the account (`user_id` set to NULL, `source` to `deleted`, one fresh random `visitor_id`).
+
+**`user_sets`** replaced three older tables (`favorites`, `continue_sets`, `set_progress`). Columns:
+
+- `set_name_haw`, `set_name_eng`: the names the browser sent with the first favorite or saved place (custom sets are
+  always shown with their live name).
+- Favorite: `is_favorite`, `set_size` (card count when favorited).
+- Saved place: `last_studied`, `min_frequency`, `continue_set_size`, `time_studied`. All NULL means "no saved place";
+  `/continue-sets` lists rows where `last_studied` is not NULL. `continue_set_size` is separate from `set_size` because it
+  is the card count at the saved frequency level, which the profile shows as "n of total".
+- Writing progress: `best_writing_streak`, `perfect_run`.
+
+Unfavoriting only clears the favorite columns, and finishing a set (or changing a custom set's cards) only clears the
+place, so nothing else in the row is lost. A row whose favorite, place and progress are all back to their defaults is
+deleted. The API still answers in the old shapes (`/favorites` and `/continue-sets` build the same JSON keys as before,
+including `set_id`), so the front end did not change.
 
 ### Authentication (auth.py)
 1. **Register:** `/register` hashes the password with **bcrypt** (slow on purpose, salted automatically) and stores only
@@ -140,7 +160,7 @@ All bodies are JSON. "Auth" means a valid bearer token is required.
 | `POST /edit-password` | yes | Change password (needs the current one) |
 | `POST /delete-account` | yes | Deletes the account after a password check |
 | `GET` / `POST /favorites` | yes | List favorites / toggle one |
-| `GET` / `POST /continue-sets` | yes | List resume slots / save one (finishing the set deletes it) |
+| `GET` / `POST /continue-sets` | yes | List resume slots / save one (finishing the set clears it) |
 | `POST /activity` | yes | Report a study event; updates streaks, counters and achievements |
 | `GET /progress?today=YYYY-MM-DD` | yes | Stats, display streak and every achievement with its progress |
 | `GET /set-progress?set_key=...` | yes | Best writing streak for one set |
@@ -171,7 +191,7 @@ perfect-run achievements.
 ### Achievements (achievements.py)
 Six ladders (cards studied, words written, sets completed, daily streak, in-a-row streak, plus a one-off "Perfect Set"),
 each with tiers defined by thresholds in one list. The catalog is data, so adding a tier means editing a list. A user's
-current values come from `user_stats` and `set_progress`; an achievement is earned when its value reaches its threshold.
+current values come from the counters on `users` and from `user_sets`; an achievement is earned when its value reaches its threshold.
 Old thresholds were kept so achievements unlocked earlier keep the same ids.
 
 ## Study analytics (summary)
@@ -217,14 +237,18 @@ at the top of `admin_analytics.py`.
 `tests/` uses pytest and FastAPI's `TestClient`, which calls the app in-process without a network.
 `conftest.py` does the important setup **before** `main` is imported: it creates a temporary SQLite file, points
 `database.engine` at it, then imports the app, so tests never touch `hawaiian.db`. Each test starts with a dropped and
-recreated schema plus the analytics views, a pinned server date (so literal dates like `2026-01-02` work) and a reset
+recreated schema built straight from `models.py` (`create_all`, fast) plus the analytics views, a pinned server date (so literal dates like `2026-01-02` work) and a reset
 rate limiter. The `auth` fixture registers a user and returns ready-to-use bearer headers.
 
 Run them from `backend/`:
 
 ```
-.\.venv\Scripts\python.exe -m pytest tests -q
+.venv/bin/python -m pytest tests -q
 ```
+
+`test_migrations.py` is the safety net for that shortcut: it runs `alembic upgrade head` on a temp file and asserts the
+result matches the models (alembic's `compare_metadata` finds no difference, plus the two `lower()` indexes, which SQLite
+cannot reflect). If you change `models.py` without a migration, it fails.
 
 `pytest` and `httpx` (used by `TestClient`) are listed in `requirements.txt`, so `pip install -r requirements.txt`
 sets up everything needed to run the tests.
@@ -233,32 +257,63 @@ sets up everything needed to run the tests.
 
 ```
 cd backend
-.\.venv\Scripts\python.exe -m uvicorn main:app --reload     # http://127.0.0.1:8000, docs at /docs
+.venv/bin/pip install -r requirements.txt                # first time, and after requirements change
+.venv/bin/alembic upgrade head                           # first time, and after every pull that adds a migration
+.venv/bin/uvicorn main:app --reload                      # http://127.0.0.1:8000, docs at /docs
 ```
 
 The front end finds the API through `scripts/config.js` (`API_BASE_URL`). On the Raspberry Pi: drop `--reload`, run a
 single worker, set `SQLITE_WAL=1` if you want write-ahead logging, update the CORS origin in `main.py`, and start Uvicorn
 with `--proxy-headers` if a reverse proxy sits in front (so the rate limiter sees real client addresses).
 
+## Database migrations (Alembic)
+
+Every schema change is an Alembic revision in `migrations/versions/`; the database remembers which one it is at (table
+`alembic_version`). `migrations/env.py` uses `models.Base.metadata` and the same database URL as `database.py`, with
+`render_as_batch=True` because SQLite cannot `ALTER` most columns (Alembic rebuilds the table instead). Run everything
+from `backend/` with the venv (`.venv/bin/alembic` on Linux/the Pi, `.\.venv\Scripts\python.exe -m alembic` on Windows).
+
+- **First-time setup:** `alembic upgrade head` creates every table in a new `hawaiian.db`.
+- **One-time reset (the move to Alembic):** revision `0001` is a fresh baseline, not an upgrade of the old schema. Delete
+  (or move away) the old `hawaiian.db` **before** the first `alembic upgrade head`, on your PC and on the Pi. All old
+  accounts and progress are lost; the analytics rows too, unless you export them first (`export_analytics.py`).
+- **Making a schema change:**
+  1. Edit `models.py`.
+  2. `alembic revision --autogenerate -m "add xyz"` writes a new file in `migrations/versions/`.
+  3. Read it and fix it by hand: autogenerate misses some things (expression indexes such as `lower(username)`, column
+     renames, which it sees as drop + add, and data that must be copied or filled in). Give new NOT NULL columns a
+     `server_default` so existing rows get a value.
+  4. `alembic upgrade head` on your dev database, then run the tests (`test_migrations.py` checks the models and the
+     migrations agree).
+  5. Commit the model change and the revision file together.
+- **Deploying to the Pi, in this order:** `git pull`; `cd backend`; `.venv/bin/pip install -r requirements.txt` (new
+  packages, e.g. alembic the first time); `.venv/bin/alembic upgrade head` (copy `hawaiian.db` first if you want a safety
+  net); restart uvicorn; then deploy the front end. The backend refuses to start until the database is at the newest
+  revision, so a skipped step shows up immediately.
+- **First deploy of the baseline on the Pi:** stop uvicorn, run `export_analytics.py` if you want the old study history,
+  move the old `hawaiian.db` aside, then `pip install` and `alembic upgrade head` as above. Running the upgrade on the old
+  database fails with "table already exists", which is the safe outcome.
+- **Never `alembic stamp head`** to get past an error: it marks the database as migrated without changing it, the app
+  then starts on the old schema and every request that touches a changed table fails.
+- `alembic current` shows the database's revision, `alembic history` lists them, `alembic upgrade head --sql` prints the
+  SQL without running it.
+- The analytics views are **not** migrations: `create_views()` drops and recreates them on every app start, so changing
+  one is just an edit to `analytics_views.py` and a restart.
+
 ## Known limitations and things to watch
 
-- **No migrations and no foreign keys:** schema changes to existing tables are manual, and orphaned rows are possible if
-  a delete path forgets a table.
 - **Token storage:** the JWT is kept in `localStorage`, so any cross-site scripting bug on the site could read it. There
   are no refresh tokens; it simply expires after 7 days.
 - **Weak password rule:** the only requirement is one character. There is no login rate limiting or lockout.
 - **Single worker:** the activity lock and the study-events rate limiter are in-memory per process.
 - **Hard-coded CORS origin:** only `http://127.0.0.1:5501` is allowed.
 - **Deprecation warnings:** the code uses `datetime.utcnow()`, which Python 3.12+ flags as deprecated; it works today.
-- **SQLite file location:** `hawaiian.db` is resolved relative to the working directory, so starting the server from the
-  wrong folder creates a fresh empty database there.
 
 ## Quiz results (`POST /quiz-results`)
 
-- New table `quiz_results` (one row per submitted quiz, no foreign key, anonymized on account deletion). It is created by
-  `create_all` on the next backend start: **restart the backend once** after deploying. No existing table is altered
-  (`mode` and `variant` are plain VARCHAR; `'quiz'` and the `{writing,mc,connect}_{to_haw,to_eng}` variants are only a
-  `schemas.py` Literal change). Copy `hawaiian.db` before the first restart if you want a safety net.
+- Table `quiz_results` (one row per submitted quiz, no foreign key, anonymized on account deletion), part of the
+  baseline migration. `mode` and `variant` are plain VARCHAR; `'quiz'` and the `{writing,mc,connect}_{to_haw,to_eng}`
+  variants are only a `schemas.py` Literal change.
 - Validation: `question_count` is 5 or 10, per-type totals sum to it, correct counts do not exceed totals, `score` equals the
   per-type sum, and `unanswered < question_count` (a quiz with no answers is a 422).
 - Idempotent: a repeated `quiz_id` (sequential or a race lost at the UNIQUE index) returns `{duplicate: true}` and writes

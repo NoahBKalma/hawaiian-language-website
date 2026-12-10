@@ -240,7 +240,7 @@ All routes require a bearer token except `/register`, `/login`, and the two anal
 | POST | `/register` | Create an account (usernames and emails are unique ignoring case; usernames up to 32 characters; password 8 characters to 72 bytes). Rate limited, 429 past `AUTH_ATTEMPTS_PER_MINUTE` a minute |
 | POST | `/login` | Log in with username or email, returns a JWT valid for 2 days. Same rate limit; a wrong username or password gives one generic 401 |
 | GET | `/signed-in-user` | Current user's username and email, plus `tutorials_seen` (list of pages whose first-visit tutorial was shown). When the token is past half its life the response also carries `new_token`, a fresh one the client swaps in (sliding login) |
-| PUT | `/tutorial-seen` | Mark a first-visit tutorial seen `{page: "flashcards"\|"writing"}`; idempotent, returns `{page}`. New table, no DB reset needed |
+| PUT | `/tutorial-seen` | Mark a first-visit tutorial seen `{page: "flashcards"\|"writing"}`; idempotent, returns `{page}` |
 | POST | `/edit-user` | Change username and email |
 | POST | `/logout` | Signs out every device (bumps the user's `token_version`); the site calls it in the background when you log out |
 | POST | `/edit-password` | Change password (verifies the current one). Signs out every other device (bumps the user's `token_version`) and returns a fresh `access_token` for this one |
@@ -249,7 +249,7 @@ All routes require a bearer token except `/register`, `/login`, and the two anal
 | POST | `/custom-sets` | Create a set `{name, word_keys?}`; 409 at 50 sets, 422 for a bad name or over 200 cards |
 | PATCH | `/custom-sets/{id}` | Rename `{name}`; a set that is not yours is a 404 (also on PUT and DELETE) |
 | PUT | `/custom-sets/{id}/cards` | Replace the card list `{word_keys}` (add, remove, reorder); a change clears the set's saved place |
-| DELETE | `/custom-sets/{id}` | Delete the set with its cards, favorite, saved place and per-set progress. New tables, no DB reset needed |
+| DELETE | `/custom-sets/{id}` | Delete the set with its cards, favorite, saved place and per-set progress |
 | GET | `/favorites` | List favorited sets (includes `set_key` for each) |
 | POST | `/favorites` | Favorite or unfavorite a set (uses `set_key` for stable identity) |
 | GET | `/continue-sets` | In-progress sets, most recent first (includes `set_key` and `min_frequency`) |
@@ -262,8 +262,6 @@ All routes require a bearer token except `/register`, `/login`, and the two anal
 | GET | `/review-states?mode=<flashcards\|writing>` | The user's spaced-repetition schedules `{states: {mode: {word_key: {ef, interval_days, repetitions, due_at, learning_step, reviewed_at}}}}` (`word_key` = `hawaiian\|english`); `mode` is optional |
 | PUT | `/review-states` | Batch upsert `{items: [...]}` (1-500, more is a 422). Each item is validated on its own: invalid ones (bad mode, ef under 1.3, negative interval, bad `due_at` or `learning_step`, over-long key, `reviewed_at` more than 5 minutes ahead) are skipped and counted, never rejecting the batch; duplicates in a batch keep the newest `reviewed_at`; an older `reviewed_at` never overwrites a newer stored one. Returns `{saved, skipped}`. The client computes the schedule, the server only validates and stores it |
 | DELETE | `/review-states` | Delete the caller's schedules for one `mode` and a list of `word_keys` (one set's words), 500 at a time. Other modes, words and users are untouched. Returns `{deleted}` |
-| GET | `/learning-progress` | Demo learning-trail progress `{level, done_count}` (0-5 targets finished; 0 if none saved) |
-| PUT | `/learning-progress` | Save `done_count` (0-5, level 1); also how the demo Reset works |
 | GET | `/unit-progress` | Units finished per target `{level, targets: {"1".."5": n}}` (0 if none saved) |
 | PUT | `/unit-progress` | Upsert one target `{level: 1, target: 1-5, done_count: 0-12}`; 0 resets it |
 
@@ -277,15 +275,17 @@ With the backend running, interactive docs are available at `http://127.0.0.1:80
 
 ```bash
 cd backend && pip install -r requirements.txt   # also create backend/.env with SECRET_KEY=<long random value>
-uvicorn main:app --reload                       # API on :8000, creates hawaiian.db on first run
+alembic upgrade head                            # creates backend/hawaiian.db (run again after pulling new migrations)
+uvicorn main:app --reload                       # API on :8000; refuses to start if the database is not migrated
 python -m http.server 5501                      # from the repo root: serves the site (it uses the local API on localhost)
 ```
 
 Optional env vars (or `backend/.env`): `CORS_ORIGINS` (default `http://127.0.0.1:5501`; on the live server set it to the site origin), `AUTH_ATTEMPTS_PER_MINUTE` (10), `STUDY_EVENTS_PER_MINUTE` (300).
 
-- **Schema:** there are no migrations; after a model change, delete `hawaiian.db` and restart.
-- **Live server:** one uvicorn worker (locks and rate limits are in memory), started with `--proxy-headers` behind Cloudflare. Deploy the backend before the front end.
-- **Tests:** `cd backend && .venv/Scripts/python.exe -m pytest tests -q` and `node --test "scripts/tests/*.test.mjs"`.
+- **Schema (Alembic):** every schema change is a migration in `backend/migrations/versions/`. Edit `models.py`, run `alembic revision --autogenerate -m "what changed"`, read and fix the generated file, then `alembic upgrade head` and the tests (`test_migrations.py` fails if models and migrations disagree). Details in `backend/BACKEND.md`.
+- **One-time reset:** the first migration is a fresh baseline (merged per-set table, foreign keys). Delete the old `backend/hawaiian.db` before the first `alembic upgrade head`; old accounts and progress are not carried over.
+- **Live server:** one uvicorn worker (locks and rate limits are in memory), started with `--proxy-headers` behind Cloudflare. Deploy order: `git pull`, then in `backend/` `pip install -r requirements.txt` and `alembic upgrade head`, restart uvicorn, then deploy the front end. Never `alembic stamp head` to get past an error.
+- **Tests:** `cd backend && .venv/bin/python -m pytest tests -q` and `node --test "scripts/tests/*.test.mjs"`.
 - **Translations:** every interface string is a row in `i18n.csv`. Fill the `hawaiian` column (empty shows English), then run `node scripts/i18n-tool.mjs build`. New UI text gets a new key with an empty `hawaiian` cell; `node scripts/i18n-tool.mjs check` validates.
 
 ---

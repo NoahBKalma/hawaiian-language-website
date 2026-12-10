@@ -61,7 +61,7 @@ def export_analytics(db_path, out_path, force=False):
                         counts[name] = 0
                         continue
                     raise RuntimeError(
-                        f"Source database has no usable '{name}' table (start the backend once first): {error}")
+                        f"Source database has no usable '{name}' table (run `alembic upgrade head` first): {error}")
                 counts[name] = connection.execute(f"SELECT COUNT(*) FROM main.{name}").fetchone()[0]
             connection.commit()
         finally:

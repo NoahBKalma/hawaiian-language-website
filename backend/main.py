@@ -2,7 +2,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
-from database import Base, engine, SessionLocal
+from database import engine, SessionLocal
 import logging
 import os
 import re
@@ -10,14 +10,19 @@ import threading
 import time
 import uuid
 from collections import deque
+from contextlib import asynccontextmanager
+from pathlib import Path
 from datetime import datetime, date, timedelta
 from typing import Literal, Optional
 
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import false, func
 from sqlalchemy.exc import IntegrityError
 
-from models import User, FavoriteSet, ContinueSet, UserStats, SetProgress, SetCompletion, UserAchievement, SetEvent, AttemptEvent, QuizResult, LearningProgress, UnitProgress, TutorialSeen, ReviewState, CustomSet, CustomSetCard, MAX_CUSTOM_SETS, is_custom_key
-from schemas import CustomSetCreate, CustomSetRename, CustomSetCards, TutorialSeenIn, ReviewStateBatch, ReviewStateItem, ReviewStateDelete,UserRegister, DeleteAccount, UserEdit, PasswordEdit, UserLogin, ToggleFavoriteSet, UpdateContinueStudy, ActivityEvent, StudyEventBatch, QuizResultIn, LearningProgressIn, UnitProgressIn, UNITS_PER_TARGET
+from models import User, UserSet, SetCompletion, UserAchievement, SetEvent, AttemptEvent, QuizResult, UnitProgress, TutorialSeen, ReviewState, CustomSet, CustomSetCard, MAX_CUSTOM_SETS, is_custom_key
+from schemas import CustomSetCreate, CustomSetRename, CustomSetCards, TutorialSeenIn, ReviewStateBatch, ReviewStateItem, ReviewStateDelete,UserRegister, DeleteAccount, UserEdit, PasswordEdit, UserLogin, ToggleFavoriteSet, UpdateContinueStudy, ActivityEvent, StudyEventBatch, QuizResultIn, UnitProgressIn, UNITS_PER_TARGET
 import achievements
 import admin_routes
 from analytics_views import create_views
@@ -30,7 +35,26 @@ logger = logging.getLogger("study-events")
 _cors_env = os.getenv("CORS_ORIGINS", "http://127.0.0.1:5501")
 CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()]
 
-app = FastAPI()
+# The tables come from Alembic migrations (`alembic upgrade head` in backend/), never from the app: no create_all,
+# so a missing migration stops the start with a clear message instead of being hidden. See BACKEND.md.
+def check_schema_is_current(target_engine):
+    config = Config(str(Path(__file__).resolve().parent / "alembic.ini"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    with target_engine.connect() as connection:
+        current = MigrationContext.configure(connection).get_current_revision()
+    if current != head:
+        raise RuntimeError(f"Database schema is at revision {current}, the code expects {head}: "
+                           "run `alembic upgrade head` in backend/ first")
+
+# Runs once when uvicorn starts (tests build their own schema and skip it)
+@asynccontextmanager
+async def lifespan(app):
+    check_schema_is_current(engine)
+    # The analytics views are not part of the migrations: they are dropped and recreated on every start
+    create_views(engine)
+    yield
+
+app = FastAPI(lifespan=lifespan)
 # Allows my frontend to access my backend
 app.add_middleware(
     CORSMiddleware,
@@ -39,11 +63,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# creates all the tables defined in models.py with the engine from database.py
-Base.metadata.create_all(engine)
-# create_all doesn't build views, so the analytics views are (re)created here
-create_views(engine)
 
 # Logs a count only (never the payload) when a study-events batch is rejected
 @app.exception_handler(RequestValidationError)
@@ -120,26 +139,14 @@ def user_delete(password: DeleteAccount, token=Depends(oauth2_scheme), database 
     if verify_password(password.password, user.password_hash):
         # Analytics history is kept but detached from the account: one fresh random visitor id per
         # deleted account keeps that person's rows linked to each other, not to the account or browser.
-        # Same transaction as the deletes below, so it rolls back with them.
+        # Same transaction as the delete below, so it rolls back with it.
         anonymous_visitor_id = str(uuid.uuid4())
         for event_model in (SetEvent, AttemptEvent, QuizResult):
             database.query(event_model).filter(event_model.user_id == user.user_id).update(
                 {"user_id": None, "visitor_id": anonymous_visitor_id, "source": "deleted"})
 
-        database.query(FavoriteSet).filter(FavoriteSet.user_id == user.user_id).delete()
-        database.query(ContinueSet).filter(ContinueSet.user_id == user.user_id).delete()
-        database.query(UserStats).filter(UserStats.user_id == user.user_id).delete()
-        database.query(SetProgress).filter(SetProgress.user_id == user.user_id).delete()
-        database.query(SetCompletion).filter(SetCompletion.user_id == user.user_id).delete()
-        database.query(UserAchievement).filter(UserAchievement.user_id == user.user_id).delete()
-        database.query(LearningProgress).filter(LearningProgress.user_id == user.user_id).delete()
-        database.query(UnitProgress).filter(UnitProgress.user_id == user.user_id).delete()
-        database.query(TutorialSeen).filter(TutorialSeen.user_id == user.user_id).delete()
-        database.query(ReviewState).filter(ReviewState.user_id == user.user_id).delete()
-        own_set_ids = database.query(CustomSet.id).filter(CustomSet.user_id == user.user_id)
-        database.query(CustomSetCard).filter(CustomSetCard.set_id.in_(own_set_ids.scalar_subquery())).delete(synchronize_session=False)
-        database.query(CustomSet).filter(CustomSet.user_id == user.user_id).delete()
-
+        # Every table the user owns has ON DELETE CASCADE to users (custom set cards cascade from their set),
+        # so deleting the user row removes all of it. The analytics tables have no foreign key and are kept.
         database.delete(user)
         database.commit()
         return { "deleted": True }
@@ -227,33 +234,71 @@ def _add_cards(database, set_id, word_keys):
 def _set_out(database, custom_set):
     return {"id": custom_set.id, "name": custom_set.name, "word_keys": _card_keys(database, custom_set.id)}
 
+# Serializes every /activity request so counters and unlocks stay exact, and every write to user_sets
+# (favorites, saved places, writing progress, custom set changes): those share one row per set, so two
+# requests creating or emptying the same row at once could otherwise collide (unique-key 500 or a lost update).
+# Only valid for a single uvicorn worker (the lock is process-level).
+activity_lock = threading.Lock()
+
+# user_sets: one row per user and set holding the favorite, the saved place and the writing progress.
+def _user_set(database, user_id, set_key, create=False):
+    row = database.query(UserSet).filter((UserSet.user_id == user_id) & (UserSet.set_key == set_key)).first()
+    if not row and create:
+        row = UserSet(user_id=user_id, set_key=set_key, is_favorite=False, best_writing_streak=0, perfect_run=False)
+        database.add(row)
+    return row
+
+# One pair of names per row: the favorite or saved place that comes first brings them, later ones keep them
+def _set_names_if_new(row, data):
+    if not row.is_favorite and row.last_studied is None:
+        row.set_name_haw, row.set_name_eng = data.set_name_haw, data.set_name_eng
+
+def _clear_continue(row):
+    row.last_studied = row.min_frequency = row.continue_set_size = row.time_studied = None
+
+# A row with nothing left in it is deleted, so the table only holds sets the user did something with
+def _delete_if_empty(database, row):
+    if not row.is_favorite and row.last_studied is None and row.best_writing_streak == 0 and not row.perfect_run:
+        database.delete(row)
+
 # Saved places in a changed or deleted set (and in the merged deck of all sets) no longer line up
 def _drop_continue_rows(database, user_id, set_id):
-    database.query(ContinueSet).filter(
-        (ContinueSet.user_id == user_id) & ContinueSet.set_key.in_([f"custom:{set_id}", "type:custom"])
-    ).delete(synchronize_session=False)
+    rows = database.query(UserSet).filter(
+        (UserSet.user_id == user_id) & UserSet.set_key.in_([f"custom:{set_id}", "type:custom"])).all()
+    for row in rows:
+        _clear_continue(row)
+        _delete_if_empty(database, row)
+
+# The JSON each list returned when favorites and continue_sets were separate tables (the frontend reads these keys)
+def _favorite_out(row):
+    return {"set_id": row.id, "user_id": row.user_id, "set_key": row.set_key, "set_name_haw": row.set_name_haw,
+            "set_name_eng": row.set_name_eng, "set_size": row.set_size}
+
+def _continue_out(row):
+    return {**_favorite_out(row), "set_size": row.continue_set_size, "min_frequency": row.min_frequency,
+            "last_studied": row.last_studied, "time_studied": row.time_studied}
 
 # Favorites/continue rows store names and sizes from save time; custom rows get the live ones.
-# Rows whose set is gone are left out. The changes are for the response only and are never committed.
+# Takes the response dicts (from _favorite_out / _continue_out); rows whose set is gone are left out.
 def _with_live_custom(database, user_id, rows):
-    if not any(is_custom_key(row.set_key) for row in rows):
+    if not any(is_custom_key(row["set_key"]) for row in rows):
         return rows
     names = dict(database.query(CustomSet.id, CustomSet.name).filter(CustomSet.user_id == user_id).all())
     cards = database.query(CustomSetCard.set_id, CustomSetCard.word_key).filter(CustomSetCard.set_id.in_(list(names))).all()
     live = {f"custom:{set_id}": (name, sum(1 for card in cards if card.set_id == set_id)) for set_id, name in names.items()}
     result = []
     for row in rows:
-        if row.set_key == "type:custom":
+        if row["set_key"] == "type:custom":
             if not names:
                 continue
             # the client saves this deck's label in one language only
-            row.set_name_haw = row.set_name_eng = row.set_name_eng or row.set_name_haw
-            row.set_size = len({card.word_key for card in cards})
-        elif is_custom_key(row.set_key):
-            if row.set_key not in live:
+            row["set_name_haw"] = row["set_name_eng"] = row["set_name_eng"] or row["set_name_haw"]
+            row["set_size"] = len({card.word_key for card in cards})
+        elif is_custom_key(row["set_key"]):
+            if row["set_key"] not in live:
                 continue
-            name, row.set_size = live[row.set_key]
-            row.set_name_haw = row.set_name_eng = name
+            name, row["set_size"] = live[row["set_key"]]
+            row["set_name_haw"] = row["set_name_eng"] = name
         result.append(row)
     return result
 
@@ -291,11 +336,12 @@ def put_custom_set_cards(set_id: int, data: CustomSetCards, token=Depends(oauth2
     custom_set = _owned_set(database, user.user_id, set_id)
     word_keys = list(dict.fromkeys(data.word_keys))
     if word_keys != _card_keys(database, set_id):
-        database.query(CustomSetCard).filter(CustomSetCard.set_id == set_id).delete()
-        _add_cards(database, set_id, word_keys)
-        _drop_continue_rows(database, user.user_id, set_id)
-        custom_set.updated_at = datetime.utcnow()
-        database.commit()
+        with activity_lock:
+            database.query(CustomSetCard).filter(CustomSetCard.set_id == set_id).delete()
+            _add_cards(database, set_id, word_keys)
+            _drop_continue_rows(database, user.user_id, set_id)
+            custom_set.updated_at = datetime.utcnow()
+            database.commit()
     return _set_out(database, custom_set)
 
 # Review schedules are per word and shared with the built-in sets, so they stay
@@ -303,59 +349,39 @@ def put_custom_set_cards(set_id: int, data: CustomSetCards, token=Depends(oauth2
 def delete_custom_set(set_id: int, token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
     custom_set = _owned_set(database, user.user_id, set_id)
-    database.query(CustomSetCard).filter(CustomSetCard.set_id == set_id).delete()
-    _drop_continue_rows(database, user.user_id, set_id)
-    for model in (FavoriteSet, SetProgress, SetCompletion):
-        database.query(model).filter((model.user_id == user.user_id) & (model.set_key == f"custom:{set_id}")).delete()
-    database.delete(custom_set)
-    database.commit()
+    with activity_lock:
+        _drop_continue_rows(database, user.user_id, set_id)   # clears the place in the merged deck "type:custom"
+        for model in (UserSet, SetCompletion):
+            database.query(model).filter((model.user_id == user.user_id) & (model.set_key == f"custom:{set_id}")).delete()
+        database.delete(custom_set)   # its cards go with it (ON DELETE CASCADE)
+        database.commit()
     return {"deleted": True}
 
 # Get user's favorites
 @app.get("/favorites")
 def get_favorites(token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
-    favorites = database.query(FavoriteSet).filter(FavoriteSet.user_id == user.user_id).all()
-    return {"favorites": _with_live_custom(database, user.user_id, favorites)}
+    favorites = database.query(UserSet).filter((UserSet.user_id == user.user_id) & UserSet.is_favorite.is_(True)).order_by(UserSet.id).all()
+    return {"favorites": _with_live_custom(database, user.user_id, [_favorite_out(row) for row in favorites])}
 
 # Add/remove a favorite set
 @app.post("/favorites")
 def toggle_favorite(set_data: ToggleFavoriteSet, token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
     _check_custom_key(database, user.user_id, set_data.set_key)
-    existing_favorite_set = database.query(FavoriteSet).filter((FavoriteSet.user_id == user.user_id) & 
-                                                               (FavoriteSet.set_key == set_data.set_key)).first()
-    if existing_favorite_set:
-        database.delete(existing_favorite_set)
-    else:
-        database.add(FavoriteSet(user_id = user.user_id,
-                                 set_key = set_data.set_key,
-                                 set_name_haw = set_data.set_name_haw,
-                                 set_name_eng = set_data.set_name_eng,
-                                 set_size = set_data.set_size))
-    database.commit()
-    
-    return {"favorited": 'unfavorited' if existing_favorite_set else 'favorited'}
+    with activity_lock:
+        row = _user_set(database, user.user_id, set_data.set_key, create=True)
+        was_favorite = row.is_favorite
+        if was_favorite:
+            # only the favorite goes: a saved place or writing progress in the same row stays
+            row.is_favorite, row.set_size = False, None
+            _delete_if_empty(database, row)
+        else:
+            _set_names_if_new(row, set_data)
+            row.is_favorite, row.set_size = True, set_data.set_size
+        database.commit()
 
-# Gets the user's learning-trail progress (level 1 for now); 0 when nothing is saved yet
-@app.get("/learning-progress")
-def get_learning_progress(token=Depends(oauth2_scheme), database=Depends(get_db)):
-    user = get_current_user(token, database)
-    row = database.query(LearningProgress).filter((LearningProgress.user_id == user.user_id) & (LearningProgress.level == 1)).first()
-    return { "level": 1, "done_count": row.done_count if row else 0 }
-
-# Saves the user's learning-trail progress (upsert; done_count 0 is also how the demo Reset works)
-@app.put("/learning-progress")
-def put_learning_progress(data: LearningProgressIn, token=Depends(oauth2_scheme), database=Depends(get_db)):
-    user = get_current_user(token, database)
-    row = database.query(LearningProgress).filter((LearningProgress.user_id == user.user_id) & (LearningProgress.level == data.level)).first()
-    if row:
-        row.done_count = data.done_count
-        row.updated_at = datetime.utcnow()
-    else:
-        database.add(LearningProgress(user_id=user.user_id, level=data.level, done_count=data.done_count))
-    database.commit()
-    return { "level": data.level, "done_count": data.done_count }
+    return {"favorited": 'unfavorited' if was_favorite else 'favorited'}
 
 # Gets the user's per-unit progress for level 1: units finished per target (0 when no row)
 @app.get("/unit-progress")
@@ -477,9 +503,10 @@ def delete_review_states(body: ReviewStateDelete, token=Depends(oauth2_scheme), 
 @app.get("/continue-sets")
 def get_continue_sets(token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
-    continue_sets = database.query(ContinueSet).filter(ContinueSet.user_id == user.user_id).order_by(ContinueSet.time_studied.desc()).all()
+    continue_sets = database.query(UserSet).filter((UserSet.user_id == user.user_id) & UserSet.last_studied.is_not(None)
+                                                   ).order_by(UserSet.time_studied.desc()).all()
 
-    return { "continue_sets": _with_live_custom(database, user.user_id, continue_sets) }
+    return { "continue_sets": _with_live_custom(database, user.user_id, [_continue_out(row) for row in continue_sets]) }
 
 # Saves a user's place in a set
 @app.post("/continue-sets")
@@ -487,39 +514,27 @@ def update_continue_sets(continue_data: UpdateContinueStudy, token=Depends(oauth
     user = get_current_user(token, database)
     _check_custom_key(database, user.user_id, continue_data.set_key)
 
-    # checks if a user already has that set saved (one entry per set, whatever the frequency level)
-    existing_continue_set = database.query(ContinueSet).filter((ContinueSet.user_id == user.user_id) &
-                                                               (ContinueSet.set_key == continue_data.set_key)).first()
-    
-    # if saved on last card (set is done), remove it if it was saved before
-    if continue_data.last_studied == continue_data.set_size:
-        if existing_continue_set:
-            database.delete(existing_continue_set)
-            database.commit()
-        return { "action": "completed" }
+    with activity_lock:
+        # one saved place per set, whatever the frequency level
+        row = _user_set(database, user.user_id, continue_data.set_key)
 
-    # updates existing data
-    if existing_continue_set:
-        existing_continue_set.last_studied = continue_data.last_studied
-        existing_continue_set.set_size = continue_data.set_size
-        existing_continue_set.min_frequency = continue_data.min_frequency
-        existing_continue_set.time_studied = datetime.utcnow()
-    # or creates new
-    else:
-        database.add(ContinueSet(user_id = user.user_id,
-                    set_key = continue_data.set_key,
-                    min_frequency = continue_data.min_frequency,
-                    set_name_haw = continue_data.set_name_haw,
-                    set_name_eng = continue_data.set_name_eng,
-                    last_studied = continue_data.last_studied,
-                    set_size = continue_data.set_size))
+        # if saved on last card (set is done), clear the place if one was saved before (a favorite stays)
+        if continue_data.last_studied == continue_data.set_size:
+            if row and row.last_studied is not None:
+                _clear_continue(row)
+                _delete_if_empty(database, row)
+                database.commit()
+            return { "action": "completed" }
 
-    database.commit()
+        row = row or _user_set(database, user.user_id, continue_data.set_key, create=True)
+        _set_names_if_new(row, continue_data)
+        row.last_studied = continue_data.last_studied
+        row.continue_set_size = continue_data.set_size
+        row.min_frequency = continue_data.min_frequency
+        row.time_studied = datetime.utcnow()
+
+        database.commit()
     return { "action": "saved" }
-
-# Serializes every /activity request so counters and unlocks stay exact.
-# Only valid for a single uvicorn worker (the lock is process-level).
-activity_lock = threading.Lock()
 
 def utc_today():
     return datetime.utcnow().date()
@@ -530,28 +545,19 @@ def _parse_date(value):
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid local_date")
 
-def _get_set_progress(database, user_id, set_key):
-    progress = database.query(SetProgress).filter(
-        (SetProgress.user_id == user_id) & (SetProgress.set_key == set_key)).first()
-    if not progress:
-        progress = SetProgress(user_id=user_id, set_key=set_key, best_writing_streak=0, perfect_run=False)
-        database.add(progress)
-        database.flush()
-    return progress
-
-# Advances the daily streak for activity on event_date (a date); local_date is the same day as a string
-def _touch_streak(stats, event_date, local_date):
-    last = date.fromisoformat(stats.last_active_date) if stats.last_active_date else None
+# Advances the user's daily streak for activity on event_date (a date); local_date is the same day as a string
+def _touch_streak(user, event_date, local_date):
+    last = date.fromisoformat(user.last_active_date) if user.last_active_date else None
     if last is None:
-        stats.current_streak = 1
+        user.current_streak = 1
     elif event_date == last + timedelta(days=1):
-        stats.current_streak += 1
+        user.current_streak += 1
     elif event_date > last + timedelta(days=1):
-        stats.current_streak = 1
+        user.current_streak = 1
     # same day or a late event (event_date < last): streak unchanged
     if last is None or event_date > last:
-        stats.last_active_date = local_date
-    stats.best_streak = max(stats.best_streak, stats.current_streak)
+        user.last_active_date = local_date
+    user.best_streak = max(user.best_streak, user.current_streak)
 
 # Stores any newly earned achievements and returns them. Caller commits.
 def _unlock_new(database, user_id):
@@ -576,22 +582,18 @@ def record_activity(event: ActivityEvent, token=Depends(oauth2_scheme), database
         raise HTTPException(status_code=422, detail="local_date is too far from the server date")
 
     with activity_lock:
-        stats = database.get(UserStats, user.user_id)
-        if not stats:
-            stats = UserStats(user_id=user.user_id, cards_studied=0, words_written=0, sets_completed=0,
-                              current_streak=0, best_streak=0)
-            database.add(stats)
-            database.flush()
+        # the counters live on the user row, loaded before the lock: re-read it so a parallel request's update is not lost
+        database.refresh(user)
 
         if event.type in ("card_graded", "word_correct"):
-            _touch_streak(stats, event_date, event.local_date)
+            _touch_streak(user, event_date, event.local_date)
 
         if event.type == "card_graded":
-            stats.cards_studied += 1
+            user.cards_studied += 1
         elif event.type == "word_correct":
-            stats.words_written += 1
+            user.words_written += 1
             if event.set_key and event.streak is not None:
-                progress = _get_set_progress(database, user.user_id, event.set_key)
+                progress = _user_set(database, user.user_id, event.set_key, create=True)
                 progress.best_writing_streak = max(progress.best_writing_streak, event.streak)
                 if event.full_set and event.set_size and event.streak >= event.set_size:
                     progress.perfect_run = True
@@ -604,7 +606,7 @@ def record_activity(event: ActivityEvent, token=Depends(oauth2_scheme), database
             if not already:
                 database.add(SetCompletion(user_id=user.user_id, set_key=event.set_key,
                                            min_frequency=level, completed_at=datetime.utcnow()))
-                stats.sets_completed += 1
+                user.sets_completed += 1
 
         database.flush()
         new_achievements = _unlock_new(database, user.user_id)
@@ -703,13 +705,8 @@ def record_quiz_result(result: QuizResultIn, request: Request,
 
             new_achievements = []
             if user and in_range:
-                stats = database.get(UserStats, user_id)
-                if not stats:
-                    stats = UserStats(user_id=user_id, cards_studied=0, words_written=0, sets_completed=0,
-                                      current_streak=0, best_streak=0)
-                    database.add(stats)
-                    database.flush()
-                _touch_streak(stats, result_date, result.local_date)
+                database.refresh(user)   # see /activity: the streak lives on the user row
+                _touch_streak(user, result_date, result.local_date)
                 new_achievements = _unlock_new(database, user_id)
             database.commit()
         except IntegrityError:
@@ -724,13 +721,11 @@ def record_quiz_result(result: QuizResultIn, request: Request,
 def get_progress(today: str, token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
     today_date = _parse_date(today)
-    stats = database.get(UserStats, user.user_id)
-
     display_streak = 0
-    if stats and stats.last_active_date:
-        last = date.fromisoformat(stats.last_active_date)
+    if user.last_active_date:
+        last = date.fromisoformat(user.last_active_date)
         if last in (today_date, today_date - timedelta(days=1)):
-            display_streak = stats.current_streak
+            display_streak = user.current_streak
 
     values = achievements.values_for(database, user.user_id)
     unlocked_at = {row.achievement_id: row.unlocked_at for row in
@@ -749,12 +744,12 @@ def get_progress(today: str, token=Depends(oauth2_scheme), database=Depends(get_
 
     return {
         "stats": {
-            "cards_studied": stats.cards_studied if stats else 0,
-            "words_written": stats.words_written if stats else 0,
-            "sets_completed": stats.sets_completed if stats else 0,
-            "current_streak": stats.current_streak if stats else 0,
-            "best_streak": stats.best_streak if stats else 0,
-            "last_active_date": stats.last_active_date if stats else None,
+            "cards_studied": user.cards_studied,
+            "words_written": user.words_written,
+            "sets_completed": user.sets_completed,
+            "current_streak": user.current_streak,
+            "best_streak": user.best_streak,
+            "last_active_date": user.last_active_date,
             "quizzes_completed": values["quizzes"],
             "perfect_quizzes": values["quizperfect"],
         },
@@ -766,6 +761,5 @@ def get_progress(today: str, token=Depends(oauth2_scheme), database=Depends(get_
 @app.get("/set-progress")
 def get_set_progress(set_key: str, token=Depends(oauth2_scheme), database=Depends(get_db)):
     user = get_current_user(token, database)
-    progress = database.query(SetProgress).filter(
-        (SetProgress.user_id == user.user_id) & (SetProgress.set_key == set_key)).first()
+    progress = _user_set(database, user.user_id, set_key)
     return {"set_key": set_key, "best_writing_streak": progress.best_writing_streak if progress else 0}

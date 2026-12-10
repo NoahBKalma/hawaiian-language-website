@@ -10,7 +10,8 @@ Definitions used below
   first_try_correct only if that row's outcome is 'correct'
 - quiz views read quiz_results only. SQLite does not check referenced tables at CREATE VIEW time, so a
   view over a missing quiz_results is created fine and fails only when queried (the viewer gates on
-  has_quiz_data). create_all runs before create_views, so live and exported DBs always have the table.
+  has_quiz_data). The migrations create quiz_results before the app starts, and the export creates it, so live
+  and exported DBs always have the table.
 - spaced_attempts / spaced_incorrect: answer rows with is_spaced = 1. Spaced decks lean on hard words, so
   accuracy over all rows is skewed; the viewer's Spaced filter splits the full metrics.
 - people are counted per browser (visitor_id); user_id is kept for account roll-ups
