@@ -290,6 +290,9 @@ from `backend/` with the venv (`.venv/bin/alembic` on Linux/the Pi, `.\.venv\Scr
   packages, e.g. alembic the first time); `.venv/bin/alembic upgrade head` (copy `hawaiian.db` first if you want a safety
   net); restart uvicorn; then deploy the front end. The backend refuses to start until the database is at the newest
   revision, so a skipped step shows up immediately.
+- **On the Pi the venv is at the repo root** (`~/hawaiian-language-website/.venv`), so from the repo root run
+  `.venv/bin/pip install -r backend/requirements.txt` and `.venv/bin/alembic -c backend/alembic.ini upgrade head`
+  (`alembic.ini` resolves its own paths, so `-c` works from any folder).
 - **First deploy of the baseline on the Pi:** stop uvicorn, run `export_analytics.py` if you want the old study history,
   move the old `hawaiian.db` aside, then `pip install` and `alembic upgrade head` as above. Running the upgrade on the old
   database fails with "table already exists", which is the safe outcome.

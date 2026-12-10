@@ -1,5 +1,7 @@
 /* GAMES PAGE (pages/games.html). Tokens come from /styles/site.css. */
-.art { display: block; }
+/* overflow: hidden keeps the box sized by aspect-ratio/height alone. Without it Safari lets the svg's height:100%
+   feed back into the box's automatic minimum height, and the art grows on every relayout (scroll). */
+.art { display: block; overflow: hidden; }
 .art svg { width: 100%; height: 100%; }
 .game-meta { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .25rem; }
 .gm { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 600; padding: .2rem .65rem; border-radius: var(--r-pill); background: var(--ocean-mist); color: var(--ocean-deep); }

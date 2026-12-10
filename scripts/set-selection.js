@@ -121,7 +121,8 @@ export function swapLanguage(langType) {
 
 // The toggle button says what it controls and the current language
 function updateToggleLabels() {
-    wordLangToggleButton.textContent = t(currWordLanguage === `hawaiian` ? `practice.wordList.hawaiian` : `practice.wordList.english`);
+    wordLangToggleButton.dataset.lang = currWordLanguage;
+    wordLangToggleButton.setAttribute(`aria-label`, t(currWordLanguage === `hawaiian` ? `practice.wordList.hawaiian` : `practice.wordList.english`));
 }
 
 wordLangToggleButton.addEventListener(`click`, () => {

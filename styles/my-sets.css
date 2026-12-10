@@ -16,7 +16,11 @@
 .ms-study { display: flex; flex-direction: column; gap: var(--space-2); }
 .ms-study .btn-primary { min-height: 44px; font-size: .95rem; padding-inline: 1.1rem; }
 
-.ms-back { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+/* "All my sets": an outlined pill (.btn .btn-quiet .btn-sm) with a back chevron, so it reads as a button */
+.ms-back { align-self: flex-start; gap: var(--space-2); padding-inline: .9rem 1.2rem; }
+.ms-back::before { content: ""; width: 8px; height: 8px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateX(2px) rotate(45deg); transition: transform .2s var(--ease); }
+.ms-back:hover::before { transform: translateX(-1px) rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { .ms-back::before { transition: none; } }
 .ms-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .ms-heading .ms-name-form { flex: 1; max-width: 40rem; }
 

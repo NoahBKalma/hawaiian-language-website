@@ -363,7 +363,8 @@ function updateProgress() {
 
 // Card front language toggle (above the set chooser): saved on its own, takes effect on the current card right away
 function updateCardFrontToggle() {
-    cardFrontToggle.textContent = t(cardFrontLanguage === `hawaiian` ? `flashcards.cardFront.hawaiian` : `flashcards.cardFront.english`);
+    cardFrontToggle.dataset.lang = cardFrontLanguage;
+    cardFrontToggle.setAttribute(`aria-label`, t(cardFrontLanguage === `hawaiian` ? `flashcards.cardFront.hawaiian` : `flashcards.cardFront.english`));
 }
 
 cardFrontToggle.addEventListener(`click`, () => {

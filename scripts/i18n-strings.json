@@ -360,6 +360,7 @@
   "profile.sets.resume": {"en":"Resume","haw":""},
   "profile.sets.serverDown": {"en":"Can't reach the server, so your saved sets can't load right now.","haw":""},
   "profile.settings": {"en":"Account Settings","haw":""},
+  "profile.mySets": {"en":"My sets","haw":""},
   "profile.spaced.count.due-html": {"en":"<strong>{n}</strong> due","haw":""},
   "profile.spaced.count.learned-html": {"en":"<strong>{n}</strong> learned","haw":""},
   "profile.spaced.count.newLeft-html": {"en":"<strong>{n}</strong> new left","haw":""},
@@ -943,7 +944,6 @@
   "admin.state.noQuiz.title": {"en":"No quiz data yet","haw":""},
   "admin.state.noQuiz.text": {"en":"Quizzes will show up here once people take them.","haw":""},
   "admin.dir.unknown": {"en":"No direction","haw":""},
-  "header.nav.mySets": {"en":"My sets","haw":""},
   "mySets.pageTitle": {"en":"My sets | ʻŌlelo Hawaiʻi","haw":""},
   "mySets.title": {"en":"My sets","haw":""},
   "mySets.intro": {"en":"Build your own flashcard sets from word bank words.","haw":""},
@@ -1011,5 +1011,10 @@
   "wordBank.addToSet.loadFailed": {"en":"Couldn't load your sets. Please try again.","haw":""},
   "wordBank.addToSet.limitSets": {"en":"You can have up to 50 sets.","haw":""},
   "wordBank.addToSet.done": {"en":"Done","haw":""},
-  "profile.favorites.writing": {"en":"Writing","haw":""}
+  "profile.favorites.writing": {"en":"Writing","haw":""},
+  "practice.switch.cardFront": {"en":"Card front","haw":""},
+  "practice.switch.hawaiian": {"en":"Hawaiian","haw":""},
+  "practice.switch.english": {"en":"English","haw":""},
+  "practice.sets.scrollLeft": {"en":"Scroll sets left","haw":""},
+  "practice.sets.scrollRight": {"en":"Scroll sets right","haw":""}
 }

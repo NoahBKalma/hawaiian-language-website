@@ -339,7 +339,7 @@ function showEditor(set) {
     drawHeading();
     draw();
     root.replaceChildren(
-        text(`a`, `mySets.back`, { class: `ms-back`, href: PAGE }),
+        text(`a`, `mySets.back`, { class: `ms-back btn btn-quiet btn-sm`, href: PAGE }),
         heading, study, failed, live,
         el(`div`, { class: `ms-columns` },
             el(`section`, { class: `card` },

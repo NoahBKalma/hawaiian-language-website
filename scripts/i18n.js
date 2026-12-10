@@ -5,9 +5,23 @@
 
 // Strings are fetched once (top-level await) so t() stays synchronous for every importer. Node (tests, tools) reads the file directly.
 // If the fetch fails the page keeps its static English: applyI18n does nothing rather than replace text with keys.
+// Safari 26 can run modules that import this one while it is still inside the top-level await (seen on Home after
+// a reload: the header crashed on "Cannot access 'hasDom' before initialization" and never rendered). So every
+// binding the exported functions read is initialized above the await, and STRINGS starts empty.
+// While empty, t() returns keys and applyI18n() leaves the static English alone; once the strings arrive, an early
+// call is repaired by re-translating the page and re-running every onLangChange listener.
+const KEY = `olelo:siteLang`;
+const WRITING_KEY = `olelo:lang:writing`;
+const EVENT = `olelo:langchange`;
+const hasDom = typeof document !== `undefined`;
+const warned = new Set();
+const ATTRS = [`title`, `aria-label`, `alt`, `placeholder`];
+let STRINGS = {};
+let loaded = false;
+let calledEarly = false;
 let loadFailed = false;
 async function loadStrings() {
-    const file = new URL(`./i18n-strings.json?v=51`, import.meta.url);
+    const file = new URL(`./i18n-strings.json?v=53`, import.meta.url);
     try {
         if (typeof process !== `undefined` && process.versions?.node) {
             const { readFileSync } = await import(`node:fs`);
@@ -22,7 +36,8 @@ async function loadStrings() {
         return {};
     }
 }
-const STRINGS = await loadStrings();
+STRINGS = await loadStrings();
+loaded = true;
 
 // Fake fill for the headless check: with ?i18n=fake in Hawaiian, an empty haw renders as ⟦English⟧ so any
 // interface text that was never keyed (or never re-applied) stands out.
@@ -33,11 +48,6 @@ export function isFakeFill(search) {
 export function fakeWrap(text) {
     return `⟦${text}⟧`;
 }
-
-const KEY = `olelo:siteLang`;
-const WRITING_KEY = `olelo:lang:writing`;
-const EVENT = `olelo:langchange`;
-const hasDom = typeof document !== `undefined`;
 
 function isDev() {
     return typeof location !== `undefined` && (location.hostname === `localhost` || location.hostname === `127.0.0.1`);
@@ -69,15 +79,14 @@ export function getLang() {
     return hasDom && document.documentElement.dataset.lang === `haw` ? `haw` : `en`;
 }
 
-const warned = new Set();
-
 // Pure core of t(): haw -> en -> key, {name} interpolation, NFC. opts: { strings, fake } (for tests/tools).
 export function translate(key, vars, lang, opts = {}) {
     const table = opts.strings || STRINGS;
     const entry = table[key];
     let text;
     if (!entry) {
-        if (!warned.has(key) && (opts.warn ?? isDev())) { warned.add(key); console.warn(`[i18n] unknown key: ${key}`); }
+        if (!opts.strings && !loaded) calledEarly = true;
+        else if (!warned.has(key) && (opts.warn ?? isDev())) { warned.add(key); console.warn(`[i18n] unknown key: ${key}`); }
         text = key;
     } else if (lang === `haw` && entry.haw) text = entry.haw;
     else text = entry.en;
@@ -86,7 +95,7 @@ export function translate(key, vars, lang, opts = {}) {
     return entry && lang === `haw` && !entry.haw && opts.fake ? fakeWrap(text) : text;
 }
 
-const fakeOn = () => typeof location !== `undefined` && isFakeFill(location.search);
+function fakeOn() { return typeof location !== `undefined` && isFakeFill(location.search); }
 
 export function t(key, vars) {
     return translate(key, vars, getLang(), { fake: fakeOn() });
@@ -108,8 +117,6 @@ export function onLangChange(fn) {
     document.addEventListener(EVENT, handler);
     return () => document.removeEventListener(EVENT, handler);
 }
-
-const ATTRS = [`title`, `aria-label`, `alt`, `placeholder`];
 
 function within(root, selector) {
     const list = [...root.querySelectorAll(selector)];
@@ -139,6 +146,7 @@ function varsOf(el) {
 // Idempotent: writes only values that differ. Safe to call on document or on a component after each render.
 export function applyI18n(root = document) {
     if (!hasDom || !root || loadFailed) return;
+    if (!loaded) { calledEarly = true; return; }
     for (const el of within(root, `[data-i18n]`)) setText(el, t(el.dataset.i18n, varsOf(el)), el.dataset.i18n);
     for (const el of within(root, `[data-i18n-html]`)) setHtml(el, t(el.dataset.i18nHtml, varsOf(el)), el.dataset.i18nHtml);
     for (const attr of ATTRS) {
@@ -175,4 +183,10 @@ if (hasDom) {
     }
     if (document.readyState === `loading`) document.addEventListener(`DOMContentLoaded`, () => applyI18n(document), { once: true });
     else applyI18n(document);
+}
+
+// Repair after an early call (see the note at the top); runs after the language is settled above.
+if (hasDom && calledEarly && !loadFailed) {
+    applyI18n(document);
+    document.dispatchEvent(new CustomEvent(EVENT, { detail: { lang: getLang() } }));
 }

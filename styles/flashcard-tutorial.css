@@ -1,6 +1,8 @@
 /* Flashcards "How it works" tutorial: a dialog with a three-card practice deck. Tokens from site.css only. */
 
-body.tut-open { overflow: hidden; }
+/* Lock the page scroll on <html>: html has overflow-x: clip (site.css), so overflow on body alone made body its own
+   scroll box; the page kept scrolling behind the tutorial and the sticky header scrolled away with it. */
+html:has(> body.tut-open) { overflow: hidden; }
 
 .tut-backdrop {
     position: fixed; inset: 0; z-index: 160;

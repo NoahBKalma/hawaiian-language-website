@@ -55,13 +55,15 @@
 }
 
 /* #logout-button is a .btn.btn-quiet.btn-sm and #settings-button a .btn.btn-sm (markup classes);
-   the settings link gets the quiet outline too and a filled hover */
-#acct-buttons #settings-button {
+   the settings and my-sets links get the quiet outline too and a filled hover */
+#acct-buttons #settings-button,
+#acct-buttons #my-sets-button {
     border-color: var(--ocean);
     color: var(--ocean-deep);
 }
 
-#acct-buttons #settings-button:hover {
+#acct-buttons #settings-button:hover,
+#acct-buttons #my-sets-button:hover {
     background: var(--ocean-mist);
 }
 
@@ -449,7 +451,8 @@
     .continue-container:hover,
     .favorite-set:hover,
     .continue-button:hover,
-    #acct-buttons #settings-button:hover {
+    #acct-buttons #settings-button:hover,
+    #acct-buttons #my-sets-button:hover {
         transform: none;
     }
 }

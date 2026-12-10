@@ -245,3 +245,14 @@ body { position: relative; }
 @media (max-width: 720px) { .page-deco .blob { opacity: .35; } }
 
 .page-hero--flat::after { content: none; }
+
+/* ---------- Safari / Apple devices only ----------
+   `font: -apple-system-body` parses only in Apple's WebKit (Safari on Mac, every browser on iPhone/iPad).
+   There the sticky header could vanish (fully on Home). Safari composites three things here badly, so drop them:
+   the full-screen blended grain overlay, the header's backdrop blur (the bar stays the same color, opaque), and the
+   home flashcard's preserve-3d tilt layer, which Safari can paint over the sticky header whatever its z-index. */
+@supports (font: -apple-system-body) {
+  body::before { display: none; }
+  .site-header { background: var(--sand); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .device { transform-style: flat; will-change: auto; }
+}

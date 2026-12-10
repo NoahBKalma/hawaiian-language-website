@@ -134,34 +134,93 @@ practice-layout {
     color: var(--font-color);
 }
 
-/* Style for language toggle buttons */
-#lang-toggle-word-list, #lang-toggle-sets, #card-front-toggle {
-    width: auto;
-    background-color: var(--button-color);
-    border: 2px solid transparent;
-    border-radius: var(--radius-pill);
-    cursor: pointer;
-
-    /* Centers within main area */
-    display: block;
-    margin: var(--space-2) auto 0 auto;
-    padding: 6px var(--space-4);
-    font-size: var(--fs-sm);
+/* Language switches (word list + flashcard "Card front"): a sliding two-option pill like the header's language switch.
+   The ocean thumb sits under the active language; data-lang is set by the page script. */
+.practice-switch {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    margin: var(--space-2) auto 0;
+    padding: 0;
+    background: none;
+    border: 0;
     color: var(--font-color);
+    font: inherit;
+    cursor: pointer;
+}
+
+.practice-switch .ps-label {
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--koa-soft);
+    white-space: nowrap;
+}
+
+.practice-switch .ps-track {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: stretch;
+    min-height: 40px;
+    min-width: 0;
+    border: 2px solid var(--ocean);
+    border-radius: var(--radius-pill);
+    background: var(--sand-soft);
+    transition: background-color var(--dur-fast) ease;
+}
+
+.practice-switch .ps-thumb {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc(50% - 2px);
+    border-radius: var(--radius-pill);
+    background: var(--ocean);
+    transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.practice-switch[data-lang="english"] .ps-thumb { transform: translateX(100%); }
+
+.practice-switch .ps-opt {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    padding: 0 var(--space-3);
+    font-size: var(--fs-sm);
     font-weight: 600;
-    transition: background-color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out);
+    white-space: nowrap;
+    color: var(--koa);
+    transition: color var(--dur-fast) ease;
 }
 
-#lang-toggle-word-list:hover, #lang-toggle-sets:hover, #card-front-toggle:hover {
-    background-color: var(--ocean-mist-deep);
-}
+.practice-switch:not([data-lang="english"]) .ps-opt[data-opt="hawaiian"],
+.practice-switch[data-lang="english"] .ps-opt[data-opt="english"] { color: var(--white); }
 
-#lang-toggle-word-list:active, #lang-toggle-sets:active, #card-front-toggle:active {
-    transform: scale(var(--button-pressed-scale));
+.practice-switch:hover .ps-track { background: var(--ocean-mist); }
+.practice-switch:active .ps-track { transform: scale(var(--button-pressed-scale)); }
+
+.practice-switch:focus-visible { outline: none; }
+.practice-switch:focus-visible .ps-track {
+    outline: 2px solid var(--terracotta);
+    outline-offset: 2px;
 }
 
 #lang-toggle-word-list {
     margin-bottom: var(--space-2);
+}
+
+/* narrow word-list column: let the options shrink rather than overflow */
+#lang-toggle-word-list .ps-track { width: 100%; max-width: 220px; }
+#lang-toggle-word-list .ps-opt { padding: 0 var(--space-2); }
+
+@media (prefers-reduced-motion: reduce) {
+    .practice-switch .ps-thumb, .practice-switch .ps-opt, .practice-switch .ps-track { transition: none; }
 }
 
 /***********************************************
@@ -178,6 +237,61 @@ practice-layout {
     /* Soft fade where the row scrolls off */
     mask-image: linear-gradient(to right, transparent 0, black 6px, black calc(100% - 28px), transparent 100%);
 }
+
+/* Arrows over each end of a set row; hidden when the row cannot scroll that way */
+.set-row {
+    position: relative;
+}
+
+.set-row .set-scroll {
+    position: absolute;
+    top: calc(var(--space-3) + 38px);   /* centred on the 76px set buttons */
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    transform: translateY(-50%);
+    background: var(--sand-soft);
+    border: 2px solid var(--ocean);
+    border-radius: 50%;
+    color: var(--ocean-deep);
+    box-shadow: var(--shadow-soft);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) ease;
+}
+
+.set-row .set-scroll[hidden] { display: none; }
+.set-row .set-scroll.prev { left: -6px; }
+.set-row .set-scroll.next { right: -6px; }
+
+/* chevron drawn with borders, like the "Change set" summary arrow */
+.set-row .set-scroll::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border-right: 2.5px solid currentColor;
+    border-bottom: 2.5px solid currentColor;
+}
+.set-row .set-scroll.prev::before { transform: translateX(2px) rotate(135deg); }
+.set-row .set-scroll.next::before { transform: translateX(-2px) rotate(-45deg); }
+
+.set-row .set-scroll:hover { background: var(--ocean-mist); }
+.set-row .set-scroll:active { transform: translateY(-50%) scale(var(--button-pressed-scale)); }
+.set-row .set-scroll:focus-visible {
+    outline: 2px solid var(--terracotta);
+    outline-offset: 2px;
+}
+
+/* fade both edges while there is more to scroll that way */
+.set-row:not(.at-start) .set-choice-container {
+    mask-image: linear-gradient(to right, transparent 0, black 28px, black calc(100% - 28px), transparent 100%);
+}
+.set-row.at-end:not(.at-start) .set-choice-container {
+    mask-image: linear-gradient(to right, transparent 0, black 28px, black 100%);
+}
+.set-row.at-start.at-end .set-choice-container { mask-image: none; }
 
 .set-choice-container::-webkit-scrollbar {
     display: none;
@@ -215,7 +329,6 @@ practice-layout {
 
 .set-choice-container button:focus-visible,
 #frequency-filter button:focus-visible,
-#lang-toggle-word-list:focus-visible,
 #lang-toggle-sets:focus-visible {
     outline: 2px solid var(--terracotta);
     outline-offset: 2px;
@@ -340,7 +453,7 @@ practice-layout {
     inset: -6px -4px; /* measured inside the border; brings the hit area past 44x44 */
 }
 
-#lang-toggle-word-list, #lang-toggle-sets, #card-front-toggle {
+.practice-switch, #lang-toggle-sets {
     min-height: 44px;
 }
 
@@ -353,7 +466,8 @@ practice-layout {
     grid-row: 2;
     justify-self: start;
     z-index: 1;
-    margin: var(--space-3) 0 calc(-1 * var(--space-2));
+    /* line up with #other-sets, which is centred at max 880px in the same column (% margins use the grid area width) */
+    margin: var(--space-3) 0 calc(-1 * var(--space-2)) max(0px, calc((100% - 880px) / 2));
 }
 /* fullscreen collapses the set chooser, so the toggle goes with it */
 #main-content:has(#card-front-toggle):is(:has(#word-list.hidden), :has(#other-sets.hidden)) { grid-template-rows: 1fr 0px 0px; }
